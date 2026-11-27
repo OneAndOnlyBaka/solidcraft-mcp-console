@@ -1,0 +1,45 @@
+# --- Private runtime data -------------------------------------------------
+# The bind-mounted /config volume: Claude Code login, SSL key, app settings,
+# code-server data and the whole CAD workspace. Never commit this.
+/solidcraft-config/
+/config/
+
+# Local settings and secrets (see .env.example)
+.env
+.env.*
+!.env.example
+
+# Local compose overrides (GPU passthrough, extra mounts, ...)
+compose.override.yml
+compose.override.yaml
+docker-compose.override.yml
+docker-compose.override.yaml
+
+# Certificates / keys that might end up next to the compose file
+*.pem
+*.key
+*.crt
+
+# --- Tooling ---------------------------------------------------------------
+# Claude Code: per-user settings stay local
+.claude/settings.local.json
+.claude/worktrees/
+
+# Editors / IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS clutter
+.DS_Store
+Thumbs.db
+
+# Logs, temp files, archives
+*.log
+*.tmp
+*.bak
+*.tar
+*.tar.gz
+*.zip

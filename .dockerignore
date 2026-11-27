@@ -1,0 +1,6 @@
+# Only the Dockerfile and rootfs/ are needed to build the image.
+# Keeping the /config volume out of the build context matters: it is large,
+# private, and (with rootless Podman) not even readable by the host user.
+*
+!Dockerfile
+!rootfs/

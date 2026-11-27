@@ -1,0 +1,20 @@
+#!/usr/bin/with-contenv bash
+# Long-running custom service (linuxserver custom-services.d hook): the web
+# console for Claude Code, i.e. VS Code Web with the Anthropic.claude-code
+# extension (installed by 10-solidcraft-mcp.sh) opened on the shared
+# /config/workspace folder, right next to the SolidCraft desktop web GUI on :3000.
+export HOME=/config
+
+mkdir -p /config/.local/share/code-server /config/workspace
+
+AUTH_MODE="none"
+if [ -n "${PASSWORD:-}" ]; then
+  AUTH_MODE="password"
+fi
+
+exec s6-setuidgid abc code-server \
+  --bind-addr "0.0.0.0:${CODE_SERVER_PORT:-8080}" \
+  --auth "${AUTH_MODE}" \
+  --user-data-dir /config/.local/share/code-server \
+  --extensions-dir /config/.local/share/code-server/extensions \
+  /config/workspace
