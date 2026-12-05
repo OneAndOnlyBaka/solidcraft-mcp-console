@@ -15,6 +15,23 @@ EXT_MARKER="${CODE_SERVER_EXT}/.claude-code-installed"
 
 echo "[solidcraft-mcp-init] setting up SolidCraft MCP + Claude Code web console"
 
+# 0. Fail closed: refuse to come up without a password when the ports are
+#    published beyond loopback. Without one, anyone who reaches the ports
+#    controls the desktop and a logged-in Claude Code session.
+case "${BIND_ADDRESS:-127.0.0.1}" in
+  127.*|localhost|::1|"[::1]") ;;
+  *)
+    if [ -z "${PASSWORD:-}" ] && [ "${ALLOW_NO_PASSWORD:-false}" != "true" ]; then
+      echo "[solidcraft-mcp-init] ERROR: BIND_ADDRESS=${BIND_ADDRESS} publishes the web ports beyond"
+      echo "[solidcraft-mcp-init] this machine, but no PASSWORD is set. Set PASSWORD in .env, or"
+      echo "[solidcraft-mcp-init] ALLOW_NO_PASSWORD=true if something in front already authenticates."
+      echo "[solidcraft-mcp-init] Stopping the container."
+      /run/s6/basedir/bin/halt
+      exit 1
+    fi
+    ;;
+esac
+
 mkdir -p "${WORKSPACE_DIR}" "${CODE_SERVER_EXT}"
 
 # 1. Project-level MCP config so Claude Code (CLI + extension) auto-discovers
@@ -46,5 +63,9 @@ if [ ! -f "${EXT_MARKER}" ]; then
 fi
 
 chown -R abc:abc "${WORKSPACE_DIR}" "${CODE_SERVER_DATA}"
+# mkdir -p above runs as root and creates the parents root-owned; SolidCraft
+# (running as abc) must be able to create ~/.local/share/solidcraft there for
+# its control port/token files, or the MCP server cannot find the app.
+chown abc:abc "${HOME_DIR}/.local" "${HOME_DIR}/.local/share"
 
 echo "[solidcraft-mcp-init] done"

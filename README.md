@@ -64,12 +64,14 @@ Copy `.env.example` to `.env` to change any of these. All are optional.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BIND_ADDRESS` | `127.0.0.1` | Address the web ports are published on. `0.0.0.0` exposes them to the network; read [Security](#security) first. |
+| `BIND_ADDRESS` | `127.0.0.1` | Address the web ports are published on. `0.0.0.0` exposes them to the network and then requires `PASSWORD`; read [Security](#security) first. |
+| `PASSWORD` | *(empty)* | Password for the console and the desktop (user `abc`). Required unless `BIND_ADDRESS` is loopback. |
+| `ALLOW_NO_PASSWORD` | `false` | Skip the password requirement, e.g. behind an authenticating reverse proxy. |
 | `DESKTOP_PORT` | `3001` | Host port of the SolidCraft desktop. |
 | `CONSOLE_PORT` | `8080` | Host port of the Claude Code web console. |
 | `PUID` / `PGID` | `1000` | User and group the apps run as inside the container. |
 | `TZ` | `Etc/UTC` | Timezone. |
-| `SOLIDCRAFT_VERSION` | `latest` | SolidCraft release installed at build time, e.g. `0.28.0`. The package is checked against the release's `SHA256SUMS.txt`. Rebuild after changing it. |
+| `SOLIDCRAFT_VERSION` | `0.28.0` | SolidCraft release installed at build time (`latest` = newest; newer releases are untested here). The package is checked against the release's `SHA256SUMS.txt`. Rebuild after changing it. |
 
 ### Your data
 
@@ -92,34 +94,45 @@ the [Selkies base image docs](https://github.com/linuxserver/docker-baseimage-se
 
 ## Security
 
-**Neither web port asks for a password by default**, and whoever reaches them controls the desktop
-and a Claude Code session logged in to your account. That is why both ports are published on
-`127.0.0.1` only.
+Whoever reaches the two web ports controls the desktop and a Claude Code session logged in to your
+account, so the defaults are conservative:
 
-Before setting `BIND_ADDRESS=0.0.0.0`:
+- **Loopback only.** Both ports are published on `127.0.0.1` unless you set `BIND_ADDRESS`.
+- **Password required on the network.** With any other `BIND_ADDRESS` the container refuses to
+  start until `PASSWORD` is set in `.env`. It protects the code-server console and, as HTTP basic
+  auth, the desktop (user `abc`, or `CUSTOM_USER`). If a reverse proxy in front already handles
+  authentication, set `ALLOW_NO_PASSWORD=true` instead.
+- **No root inside the container.** The base image gives user `abc` password-less `sudo`;
+  `DISABLE_SUDO=true` turns that off and `no-new-privileges` stops `sudo`, `su` and other setuid
+  programs from raising privileges, so neither the console nor Claude Code can become root.
+- **Reduced capabilities.** `NET_RAW`, `MKNOD`, `AUDIT_WRITE`, `SYS_CHROOT` and `SETFCAP` are
+  dropped, the default seccomp profile stays on and the process count is capped (`pids_limit`).
+- **Pinned, verified downloads.** SolidCraft (pinned to `0.28.0`, checked against the release's
+  `SHA256SUMS.txt`) and code-server (pinned, checked against the release asset's SHA-256) are
+  installed from `.deb` files; no install script is piped into a shell. Node.js comes from the
+  signed apt repository already configured in the base image.
 
-- Uncomment `PASSWORD` in `compose.yml`. It puts a password on the code-server console; the Selkies
-  base image documents the same variable for HTTP basic auth on the desktop (user `abc`, or
-  `CUSTOM_USER`).
-- Keep it on a trusted network or behind a reverse proxy with TLS. Do not expose it to the
-  internet directly.
+Password and basic auth travel in plain HTTP. Off your own machine, keep the container on a
+trusted network or behind a reverse proxy with TLS, and do not expose it to the internet directly.
 
-The container runs with `seccomp=unconfined`, as the Selkies base image recommends for desktop
-apps. SolidCraft's control channel listens on `127.0.0.1` inside the container only and requires a
+SolidCraft's control channel listens on `127.0.0.1` inside the container only and requires a
 per-launch token. The MCP server may only touch files in `/config/workspace`, plus the folders of
 designs it opens or saves and SolidCraft's recovery folder; change the `--allow-path` argument in
 `rootfs/custom-cont-init.d/10-solidcraft-mcp.sh` to widen that.
+
+If the desktop misbehaves with some app, the Selkies base image suggests
+`seccomp=unconfined`; a commented line for it is in `compose.yml`.
 
 ## How it works
 
 ```
 solidcraft-mcp-console/
-├── Dockerfile                    # Selkies base + SolidCraft .deb + Node.js + code-server + Claude Code CLI
+├── Dockerfile                    # Selkies base + SolidCraft .deb + Node.js + code-server .deb + Claude Code CLI
 ├── compose.yml                   # ports, volume, environment
 ├── .env.example                  # optional settings
 └── rootfs/
     ├── defaults/                              # autostart SolidCraft, right-click menu
-    ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: writes .mcp.json, installs the extension
+    ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extension
     └── custom-services.d/code-server            # runs code-server as a supervised service
 ```
 

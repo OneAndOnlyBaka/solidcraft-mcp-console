@@ -3,19 +3,39 @@ services:
     build:
       context: .
       args:
-        SOLIDCRAFT_VERSION: "${SOLIDCRAFT_VERSION:-latest}"
+        SOLIDCRAFT_VERSION: "${SOLIDCRAFT_VERSION:-0.28.0}"
     image: localhost/solidcraft-mcp-console:latest
     container_name: solidcraft-mcp-console
     shm_size: "1gb"
     security_opt:
-      - seccomp=unconfined
+      # The runtime's default seccomp profile is kept (tested with SolidCraft
+      # 0.28). If the desktop misbehaves, the Selkies base image suggests
+      # adding:  - seccomp=unconfined
+      # setuid binaries (sudo, su, ...) cannot raise privileges.
+      - no-new-privileges:true
+    # Capabilities the container does not need; the rest of the runtime's
+    # default set is kept because s6 init needs it (chown, setuid to abc, ...).
+    cap_drop:
+      - NET_RAW
+      - MKNOD
+      - AUDIT_WRITE
+      - SYS_CHROOT
+      - SETFCAP
+    pids_limit: 4096
     environment:
       PUID: "${PUID:-1000}"
       PGID: "${PGID:-1000}"
       TZ: "${TZ:-Etc/UTC}"
       CODE_SERVER_PORT: "8080"
-      # Uncomment to require a password on the web console (see README, Security):
-      # PASSWORD: "change-me"
+      # The base image gives user abc password-less sudo; turn it off so the
+      # web console and Claude Code cannot become root in the container.
+      DISABLE_SUDO: "true"
+      # Password for the web console (code-server) and the desktop (HTTP basic
+      # auth, user abc). Required when BIND_ADDRESS is not loopback; the
+      # container refuses to start otherwise. See README, Security.
+      PASSWORD: "${PASSWORD:-}"
+      BIND_ADDRESS: "${BIND_ADDRESS:-127.0.0.1}"
+      ALLOW_NO_PASSWORD: "${ALLOW_NO_PASSWORD:-false}"
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${DESKTOP_PORT:-3001}:3000"   # SolidCraft desktop in the browser (Selkies)
       - "${BIND_ADDRESS:-127.0.0.1}:${CONSOLE_PORT:-8080}:8080"   # Claude Code web console (code-server)
