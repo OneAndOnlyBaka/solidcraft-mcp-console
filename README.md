@@ -1,5 +1,7 @@
 # solidcraft-mcp-console
 
+[![M8ven Score](https://m8ven.ai/badge/mcp/oneandonlybaka-solidcraft-mcp-console-4jfc8z?v=f0dd37242d1836287ba65c83f6ab14a0)](https://m8ven.ai/mcp/oneandonlybaka-solidcraft-mcp-console-4jfc8z?s=readme)
+
 SolidCraft, its MCP server and a Claude Code web console in a single container: describe a part in
 plain language and watch Claude build it live in the CAD app, all from a browser.
 
