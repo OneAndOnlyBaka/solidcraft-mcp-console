@@ -18,7 +18,7 @@ The container wires four things together:
    headless session.
 3. **A web console for Claude Code**: [code-server](https://github.com/coder/code-server) (VS Code
    in the browser) with the `Anthropic.claude-code` extension, plus Thingraph's CAD Viewer and
-   GCode Viewer extensions to look at parts and toolpaths. The workspace it opens already
+   GCode Viewer extensions to look at parts and toolpaths, and a PDF viewer. The workspace it opens already
    registers both MCP servers.
 4. **Slicers with an MCP server (optional, off by default)**:
    [Creality Print](https://github.com/CrealityOfficial/CrealityPrint) (`crealityprint`) and
@@ -78,40 +78,66 @@ Once a part exists, ask for the check and name your printer, e.g. *"export the p
 check that it prints on a K1C with a 0.4 nozzle in PETG"* or *"... on a Bambu Lab A1 in PLA"*.
 Claude exports the part from SolidCraft and slices it with the slicer for that printer. Each
 slicer has its own MCP server, `crealityprint` (Creality printers) and `bambustudio` (Bambu Lab
-printers), with the same four tools:
+printers), with the same tools:
 
 | Tool | What it does |
 |---|---|
 | `list_printers` | Printer presets the slicer ships, with nozzle size, build volume and default process and filament. |
 | `list_presets` | Process (quality) or filament presets made for one printer. |
 | `get_preset` | The settings of a preset: layer height, walls, infill, supports, speeds, temperatures. |
-| `slice_model` | Slices an `.stl` or `.obj` file with a printer, process and filament preset, plus optional setting overrides such as `{"layer_height": 0.16, "enable_support": true}`. |
+| `slice_model` | Slices one or several parts with a printer, process and filament preset and reports whether they print. |
+| `analyze_gcode` | Reads a sliced G-code file: where the parts and the prime tower sit, first layer, supports, layer times, warping estimate. |
+| `render_gcode` | Draws a layer, or the whole plate from above, as a PNG. |
 
-`slice_model` reports print time, filament use, layer count and the settings that were actually
-used. If the part does not fit the build volume or the settings fail the slicer's validation, it
+`slice_model` takes:
+
+- **Parts**: one `.stl` or `.3mf` file, or several parts for one plate. A 3MF with several objects
+  becomes one part per object. Each part can be assigned a filament, turned about the vertical
+  axis and, with Bambu Studio, given a fixed position on the bed.
+- **Presets**: names of presets the slicer ships, or paths of your own preset files (`.json`, as
+  exported from the slicer's window) in the workspace. A file that only holds the changed values
+  and names its parent in `inherits` is completed from that parent.
+- **Several filaments** for multi-colour prints. The prime tower and the flushing between colours
+  are then part of the result, and `wipe_tower` sets the tower's position.
+- **Overrides** for single settings, such as `{"layer_height": 0.16, "enable_support": true}`.
+- **`max_height_mm`** to slice only the lowest part of the models, for a quick first-layer or
+  bed-adhesion test without a separate model.
+
+It reports print time, filament use, layer count and the settings that were actually used. If the
+parts do not fit the build volume, collide, or the settings fail the slicer's validation, it
 reports the slicer's reason instead, for example that a filament does not suit the selected build
-plate. The output is written next to the model, in `<name>.crealityprint/` or
+plate. Each sliced plate also gets a check read from the G-code, and `problems` lists what needs
+attention even though slicing succeeded: the prime tower overlapping or nearly touching a part, a
+part the slicer turned while arranging, something printed off the bed, a high warping risk.
+
+The output is written next to the first model, in `<name>.crealityprint/` or
 `<name>.bambustudio/`:
 
 - `plate_1.gcode`, the sliced G-code.
 - With Bambu Studio also `<name>.3mf`, the sliced project. Open it in Bambu Studio to review,
-  change or print the part with exactly the settings that were checked.
+  change or print the part with exactly the settings that were checked. Such a project can also be
+  given to `slice_model` again; it is then sliced with its own plates and settings.
 
 Limits:
 
-- The slicers' console mode is used with meshes only, so export parts as STL.
-- The part is sliced in the orientation it was exported in and is placed automatically on the
-  bed. Model it with the face that should lie on the bed facing down.
-- Only the presets shipped with the slicer are used, not presets you created in its GUI. Each
-  server offers its own maker's printers.
+- The slicers' console mode reads meshes only, so export parts as STL or 3MF, not STEP.
+- Parts are sliced in the orientation they were exported in. Model them with the face that should
+  lie on the bed facing down.
+- Creality Print's console always arranges the parts itself and may turn them; the result says
+  so when it did. Fixed positions (`position`, `arrange: false`) work with Bambu Studio only.
+- Each server offers its own maker's printers.
+- The warping estimate is a rule of thumb (material shrinkage times the longest span of the first
+  layer, reduced for low parts and a brim), not a simulation. Layer times are derived from the
+  feed rates and scaled to the slicer's total.
 - The servers validate and slice. They do not send anything to a printer.
 
 To look at the results in the web console, click a file in the explorer: the
 [CAD Viewer](https://open-vsx.org/extension/thingraph/cad-viewer) extension opens exported parts
 (STL, STEP, OBJ) in 3D and the
 [GCode Viewer](https://open-vsx.org/extension/thingraph/gcode-viewer) extension shows the sliced
-toolpath of a `.gcode` file (it also opens 3MF). Both are third-party extensions installed from
-Open VSX on first start.
+toolpath of a `.gcode` file (it also opens 3MF). PDF files (drawings, data sheets) open with
+the [vscode-pdf](https://open-vsx.org/extension/tomoki1207/pdf) extension. All three are
+third-party extensions installed from Open VSX on first start.
 
 The slicers' windows are also available on the desktop (right-click menu, "Creality Print" and
 "Bambu Studio").
@@ -181,7 +207,7 @@ per-launch token. The MCP server may only touch files in `/config/workspace`, pl
 designs it opens or saves and SolidCraft's recovery folder; change the `--allow-path` argument in
 `rootfs/custom-cont-init.d/10-solidcraft-mcp.sh` to widen that.
 
-The slicer MCP server is a single Python file using only the standard library. It reads models
+The slicer MCP server is three Python files using only the standard library. It reads models
 from and writes its output to `/config/workspace` only (its own `--allow-path`), opens no network
 connection and runs the slicer as the same unprivileged user.
 
@@ -196,7 +222,10 @@ solidcraft-mcp-console/
 ├── compose.yml                   # ports, volume, environment
 ├── .env.example                  # optional settings
 └── rootfs/
-    ├── opt/slicer-mcp/server.py                 # MCP server around the slicers' console mode
+    ├── opt/slicer-mcp/                          # MCP server around the slicers' console mode
+    │   ├── server.py                            #   tools, presets, running the slicer
+    │   ├── mesh.py                              #   STL / 3MF reading, turning, cutting
+    │   └── gcode.py                             #   G-code analysis and layer pictures
     ├── defaults/                              # autostart SolidCraft, right-click menu
     ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions
     └── custom-services.d/code-server            # runs code-server as a supervised service
@@ -209,8 +238,9 @@ On start, SolidCraft launches in the Selkies desktop and writes its control port
 The slicer servers do not need the slicer's window. Both run the same file,
 `/opt/slicer-mcp/server.py`, with `--slicer crealityprint` or `--slicer bambustudio`. For each
 `slice_model` call it writes the chosen presets with their inherited values resolved to a
-temporary folder and runs the slicer's console mode on the model (`--slice 0`), then reads the
-result and the statistics from the G-code.
+temporary folder, prepares the models there (3MF objects unpacked, parts turned, moved or cut),
+runs the slicer's console mode on them (`--slice 0`) and then reads the result, the statistics
+and the plate check from the G-code.
 
 ## Troubleshooting
 
@@ -218,7 +248,7 @@ result and the statistics from the G-code.
   prints the control port once SolidCraft is running.
 - **Claude does not see the MCP server.** Run `claude mcp list` in `/config/workspace`. "Pending
   approval" means you still have to approve it in Claude Code.
-- **An extension is missing (Claude Code, CAD Viewer, GCode Viewer).** They are installed on first
+- **An extension is missing (Claude Code, CAD Viewer, GCode Viewer, PDF viewer).** They are installed on first
   start and need network access; the container log (`docker logs solidcraft-mcp-console`) says so
   if one failed. It is retried on every start.
 - **Slicing fails with an unknown setting.** Override names are the slicer's setting names

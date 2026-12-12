@@ -15,7 +15,8 @@ CODE_SERVER_EXT="${CODE_SERVER_DATA}/extensions"
 #   Anthropic.claude-code   Claude Code itself
 #   thingraph.cad-viewer    3D preview of STL / STEP / OBJ files
 #   thingraph.gcode-viewer  toolpath preview of sliced G-code (and 3MF)
-CODE_SERVER_EXTENSIONS="Anthropic.claude-code thingraph.cad-viewer thingraph.gcode-viewer"
+#   tomoki1207.pdf          PDF viewer (drawings, data sheets)
+CODE_SERVER_EXTENSIONS="Anthropic.claude-code thingraph.cad-viewer thingraph.gcode-viewer tomoki1207.pdf"
 
 echo "[solidcraft-mcp-init] setting up SolidCraft MCP + Claude Code web console"
 
@@ -74,6 +75,8 @@ EOF
 #    marker file is named after the extension, e.g. ".claude-code-installed".
 for EXT in ${CODE_SERVER_EXTENSIONS}; do
   EXT_MARKER="${CODE_SERVER_EXT}/.${EXT#*.}-installed"
+  # the PDF extension's own name is just "pdf"; give its marker a clearer one
+  [ "${EXT}" = "tomoki1207.pdf" ] && EXT_MARKER="${CODE_SERVER_EXT}/.pdf-viewer-installed"
   if [ ! -f "${EXT_MARKER}" ]; then
     if code-server --extensions-dir "${CODE_SERVER_EXT}" --user-data-dir "${CODE_SERVER_DATA}" \
         --install-extension "${EXT}"; then

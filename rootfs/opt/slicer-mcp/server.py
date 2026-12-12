@@ -13,48 +13,54 @@ Python standard library only; nothing is fetched from the network.
 """
 
 import argparse
+import base64
 import difflib
 import json
 import os
 import re
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
 
-SERVER_VERSION = "1.1.0"
+import gcode
+import mesh
+
+SERVER_VERSION = "1.2.0"
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
 # The slicers this server can drive. `vendor` is the preset folder used
 # (each app also ships other makers' presets, which its own validation does
 # not reliably accept). Creality Print needs `--cli` to enter console mode
-# and a flag to keep the G-code; Bambu Studio can also write a 3MF project.
+# and a flag to keep the G-code; Bambu Studio can also write a 3MF project
+# and can leave parts where they are instead of arranging them.
 SLICERS = {
     "crealityprint": {
         "title": "Creality Print", "dir": "/opt/crealityprint", "vendor": "Creality",
-        "args": ["--cli"], "slice_args": ["--need-gcode-file"], "project": False,
+        "args": ["--cli"], "slice_args": ["--need-gcode-file"], "project": False, "placement": False,
     },
     "bambustudio": {
         "title": "Bambu Studio", "dir": "/opt/bambustudio", "vendor": "BBL",
-        "args": [], "slice_args": [], "project": True,
+        "args": [], "slice_args": [], "project": True, "placement": True,
     },
 }
 SLICER = dict(SLICERS["crealityprint"], name="crealityprint")
 APP_DIR = SLICER["dir"]
 PROFILE_DIR = os.path.join(APP_DIR, "resources", "profiles", SLICER["vendor"])
 KINDS = ("machine", "process", "filament")
-# The console slicer reads meshes only; it has no STEP importer, and a plain
-# 3MF without Creality Print's project data fails its validation.
-MODEL_EXTENSIONS = (".stl", ".obj")
+# The console slicers read meshes only (no STEP). A plain 3MF is unpacked
+# into its objects here; a 3MF saved by the slicer itself is passed as it is.
+MODEL_EXTENSIONS = (".stl", ".3mf", ".obj")
 
 # What the slicer's exit codes mean, where the text in its result.json is
 # misleading (it always talks about "the 3mf", whatever the input was).
 RETURN_CODES = {
     -2: "the slicer rejected an option (unknown setting name or bad value)",
     -17: "the process preset is not compatible with the printer preset",
+    -24: "the project file was saved by a different slicer or a newer version",
     -50: "the model does not fit inside the printer's build volume",
     -51: "the settings failed the slicer's validation",
+    -101: "printed parts collide: the paths of two objects (or an object and the prime tower) overlap",
 }
 
 # Settings worth showing by default; a preset has several hundred.
@@ -78,7 +84,8 @@ KEY_SETTINGS = {
     ],
 }
 REPORT_SETTINGS = (
-    ["printer_settings_id", "print_settings_id", "filament_settings_id", "curr_bed_type"]
+    ["printer_settings_id", "print_settings_id", "filament_settings_id", "curr_bed_type",
+     "enable_prime_tower", "wipe_tower_x", "wipe_tower_y", "prime_tower_width"]
     + KEY_SETTINGS["machine"][1:4] + KEY_SETTINGS["process"] + KEY_SETTINGS["filament"][:5]
 )
 
@@ -197,37 +204,136 @@ def checked_path(path, what):
 
 
 # --------------------------------------------------------------------------
-# Model size (STL only; used to explain a "does not fit" result)
+# Presets for one slicing run
 # --------------------------------------------------------------------------
-def stl_size(path):
-    try:
-        size = os.path.getsize(path)
-        with open(path, "rb") as fh:
-            head = fh.read(84)
-            lo, hi = [float("inf")] * 3, [float("-inf")] * 3
-            count = struct.unpack("<I", head[80:84])[0] if len(head) == 84 else -1
-            if count >= 0 and size == 84 + 50 * count:  # binary STL
-                for _ in range(count):
-                    record = fh.read(50)
-                    values = struct.unpack("<12f", record[:48])
-                    for i in range(3, 12):
-                        axis = i % 3
-                        lo[axis] = min(lo[axis], values[i])
-                        hi[axis] = max(hi[axis], values[i])
-            else:  # ASCII STL
-                fh.seek(0)
-                for line in fh:
-                    parts = line.split()
-                    if len(parts) == 4 and parts[0] == b"vertex":
-                        for axis in range(3):
-                            value = float(parts[axis + 1])
-                            lo[axis] = min(lo[axis], value)
-                            hi[axis] = max(hi[axis], value)
-        if hi[0] < lo[0]:
-            return None
-        return {axis: round(hi[i] - lo[i], 3) for i, axis in enumerate("xyz")}
-    except (OSError, ValueError, struct.error):
-        return None
+def load_preset(folder, filename, kind, ref):
+    """Write one preset as a file the slicer loads, inherited values resolved.
+
+    `ref` is the name of a preset the slicer ships, or the path of a preset
+    file in the workspace (as exported from the slicer's window). Such a file
+    usually holds only the changed values and names its parent in `inherits`.
+    """
+    if not isinstance(ref, str) or not ref:
+        raise ToolError(f"{kind}: a preset name or a path to a .json preset file is required")
+    if ref.lower().endswith(".json"):
+        path = checked_path(ref, kind)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                own = json.load(fh)
+        except (OSError, ValueError) as error:
+            raise ToolError(f"{kind}: cannot read {path}: {error}")
+        if not isinstance(own, dict):
+            raise ToolError(f"{kind}: {path} is not a preset file")
+        if own.get("type") not in (None, kind):
+            raise ToolError(f"{kind}: {path} is a {own.get('type')} preset")
+        parent = own.get("inherits") or ""
+        data = resolve(kind, parent) if parent else {}
+        data.update(own)
+        data["name"] = own.get("name") or os.path.splitext(os.path.basename(path))[0]
+        data["from"] = "User"
+        if parent:
+            data["inherits"] = parent
+        else:
+            data.pop("inherits", None)
+        data["type"] = kind
+    else:
+        data = resolve(kind, ref)
+        data["from"] = "system"
+    target = os.path.join(folder, filename)
+    with open(target, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    return target, data
+
+
+# --------------------------------------------------------------------------
+# Models for one slicing run
+# --------------------------------------------------------------------------
+def model_items(args):
+    raw = args.get("models")
+    if raw is None:
+        raw = [args.get("model")] if args.get("model") else []
+    if not isinstance(raw, list) or not raw:
+        raise ToolError("model: give `model` (one path) or `models` (a list)")
+    items = []
+    for entry in raw:
+        if isinstance(entry, str):
+            entry = {"path": entry}
+        if not isinstance(entry, dict) or not entry.get("path"):
+            raise ToolError("models: each entry is a path or an object with `path`")
+        path = checked_path(entry["path"], "model")
+        if not os.path.isfile(path):
+            raise ToolError(f"model: {path} does not exist")
+        if not path.lower().endswith(MODEL_EXTENSIONS):
+            raise ToolError(f"model: {os.path.basename(path)}: the slicer takes .stl, .3mf or .obj here; export "
+                            "the part as STL or 3MF from the CAD app (SolidCraft: file.export)")
+        position = entry.get("position")
+        if position is not None and not (isinstance(position, list) and len(position) == 2):
+            raise ToolError("models: position is [x, y] in mm on the bed")
+        items.append({
+            "path": path,
+            "filament": int(entry.get("filament") or 1),
+            "position": position,
+            "rotation_z": float(entry.get("rotation_z") or 0),
+        })
+    return items
+
+
+def prepare_models(items, folder, max_height):
+    """Meshes as the files handed to the slicer, with what was done to them."""
+    prepared, used = [], set()
+
+    def unique(name):
+        stem, n = name, 1
+        while name.lower() in used:
+            n += 1
+            name = f"{stem}_{n}"
+        used.add(name.lower())
+        return name
+
+    for item in items:
+        path = item["path"]
+        extension = os.path.splitext(path)[1].lower()
+        stem = os.path.splitext(os.path.basename(path))[0]
+        changes = item["rotation_z"] or item["position"] or max_height
+        try:
+            if extension == ".obj":
+                if changes:
+                    raise ToolError(f"model: {os.path.basename(path)}: rotation, position and max_height_mm "
+                                    "need an STL or 3MF file")
+                used.add(os.path.splitext(os.path.basename(path))[0].lower())
+                prepared.append({"file": path, "source": path, "filament": item["filament"]})
+                continue
+            if extension == ".3mf":
+                found = mesh.read_3mf(path)
+                meshes = [(f"{stem}_{name}" if len(found) > 1 else stem, triangles) for name, triangles in found]
+            else:
+                meshes = [(stem, mesh.read_stl(path))]
+            for name, triangles in meshes:
+                entry = {"source": path, "filament": item["filament"]}
+                if item["rotation_z"]:
+                    triangles = mesh.rotate_z(triangles, item["rotation_z"])
+                    entry["rotated_deg"] = item["rotation_z"]
+                if max_height:
+                    triangles, cut = mesh.cut_above(triangles, float(max_height))
+                    if cut:
+                        entry["cut_at_mm"] = float(max_height)
+                if item["position"]:
+                    triangles = mesh.move_to(triangles, float(item["position"][0]), float(item["position"][1]))
+                    entry["position"] = item["position"]
+                entry["size_mm"] = mesh.size(triangles)
+                lo, hi = mesh.bounds(triangles)
+                entry["at_mm"] = {"min": [round(v, 2) for v in lo[:2]], "max": [round(v, 2) for v in hi[:2]]}
+                # the slicer labels objects by file name, so every part needs its own
+                distinct = unique(name)
+                if extension == ".stl" and not changes and distinct == name:
+                    entry["file"] = path
+                else:
+                    entry["file"] = os.path.join(folder, distinct + ".stl")
+                    mesh.write_stl(entry["file"], triangles)
+                prepared.append(entry)
+        except mesh.MeshError as error:
+            raise ToolError(f"model: {error}")
+    return prepared
 
 
 # --------------------------------------------------------------------------
@@ -235,9 +341,13 @@ def stl_size(path):
 # --------------------------------------------------------------------------
 LOG_LINE = re.compile(r"^\[[^\]]*\] \[[^\]]*\] \[(\w+)\]\s+(?:\[\w+\.cpp:\d+ [^\]]*\]\s+)?(.*)$")
 LOG_NOISE = re.compile(
-    r"^(main |CLI command failed|\[PERF|Model::|ModelObject|Initializing StaticPrintConfigs)"
+    r"^(main |CLI command failed|\[PERF|Model::|ModelObject|Initializing StaticPrintConfigs|glfw|error_code 65544"
+    r"|could not found group_nozzle_info|found slicing or export error|Start processing gcode"
+    r"|Finished processing gcode|rename_file |Exporting G-code|do_export|export_gcode|process_impl"
+    r"|Generating |Filling layers|generate_support_material|make_perimeters|.* memory info)"
 )
-GCODE_COMMENT = re.compile(r"^; ([^=:]+?)\s*[=:]\s*(.*)$")
+# distinct colours for filaments, which Bambu Studio needs to tell them apart
+PALETTE = ["#F2754E", "#3F8E43", "#2850E0", "#F4EE2A", "#FFFFFF", "#161616", "#A03CF7", "#00B1B7"]
 
 
 def slicer_messages(output):
@@ -259,23 +369,6 @@ def slicer_messages(output):
     return errors, warnings
 
 
-def read_gcode(path):
-    """Comment metadata of a G-code file: header, print statistics, settings."""
-    values = {}
-    in_moves = False
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            if line.startswith("; EXECUTABLE_BLOCK_START"):
-                in_moves = True
-            elif line.startswith("; EXECUTABLE_BLOCK_END"):
-                in_moves = False
-            elif not in_moves and line.startswith("; "):
-                match = GCODE_COMMENT.match(line.rstrip())
-                if match:
-                    values[match.group(1).strip()] = match.group(2).strip().strip('"')
-    return values
-
-
 def number(text):
     try:
         return float(str(text).split(",")[0])
@@ -283,87 +376,164 @@ def number(text):
         return None
 
 
-def plate_report(path):
-    meta = read_gcode(path)
-    # Creality Print writes the statistics after the moves, Bambu Studio in
-    # the header ("; model printing time: 9m 1s; total estimated time: 15m 2s").
-    time = meta.get("estimated printing time (normal mode)")
-    if not time:
-        match = re.search(r"total estimated time:\s*([^;]+)", meta.get("model printing time", ""))
-        time = match.group(1).strip() if match else None
+def numbers(text):
+    values = [number(v) for v in re.split(r"[;,]", str(text or "")) if v.strip()]
+    return [v for v in values if v is not None]
+
+
+def plate_report(path, models, enclosed=None):
+    meta = gcode.metadata(path)
+    grams = numbers(meta.get("total filament used [g]") or meta.get("filament used [g]")
+                    or meta.get("total filament weight [g]"))
+    lengths = numbers(meta.get("filament used [mm]") or meta.get("total filament length [mm]"))
     report = {
         "gcode": path,
-        "print_time": time,
+        "print_time": gcode.estimated_time(meta),
         "layers": int(number(meta.get("total layers count") or meta.get("total layer number")) or 0),
         "height_mm": number(meta.get("max_z_height")),
-        "filament_g": number(meta.get("total filament used [g]") or meta.get("filament used [g]")
-                             or meta.get("total filament weight [g]")),
-        "filament_mm": number(meta.get("filament used [mm]") or meta.get("total filament length [mm]")),
+        "filament_g": round(sum(grams), 2) if grams else None,
+        "filament_mm": round(sum(lengths), 2) if lengths else None,
     }
-    bounds = [number(v) for v in meta.get("OBJECTS_BOUNDING", "").split(",") if v]
-    if len(bounds) == 6 and None not in bounds:
-        report["placed_at_mm"] = {"min": bounds[:3], "max": bounds[3:]}
-        report["size_mm"] = {a: round(bounds[i + 3] - bounds[i], 3) for i, a in enumerate("xyz")}
+    if len(grams) > 1:
+        # with several filaments this includes what is flushed into the prime tower
+        report["filament_g_each"] = grams
     report["settings"] = {k: meta[k] for k in REPORT_SETTINGS if k in meta}
-    return report
+    problems = []
+    try:
+        analysis = gcode.analyze(path, enclosed)
+    except (OSError, ValueError) as error:
+        report["check"] = {"error": str(error)}
+        return report, problems
+    check = {k: analysis[k] for k in ("objects", "inside_bed", "prime_tower", "filament_changes") if k in analysis}
+    first = analysis["first_layer"]
+    check["first_layer"] = {k: first[k] for k in ("footprint", "contact_area_mm2", "brim", "skirt")}
+    check["supports"] = analysis["supports"]
+    check["warping"] = {k: analysis["warping"].get(k) for k in ("risk", "material", "first_layer_span_mm")
+                        if analysis["warping"].get(k) is not None}
+    report["check"] = check
 
-
-def write_preset(folder, kind, name):
-    """A resolved preset as a file the slicer loads (it ignores `inherits`)."""
-    data = resolve(kind, name)
-    data["from"] = "system"
-    path = os.path.join(folder, f"{kind}.json")
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh)
-    return path, data
+    if analysis.get("inside_bed") is False:
+        problems.append("something is printed outside the bed")
+    tower = analysis.get("prime_tower")
+    if tower and tower["collides"]:
+        problems.append(f"the prime tower overlaps {tower['nearest_object']}; move it with wipe_tower {{x, y}}")
+    elif tower and tower["clearance_mm"] is not None and tower["clearance_mm"] < 2:
+        problems.append(f"the prime tower is only {tower['clearance_mm']} mm from {tower['nearest_object']}")
+    # did the slicer turn a part when arranging? (Creality Print labels objects by file name)
+    by_name = {os.path.basename(m["file"]): m for m in models if m.get("size_mm")}
+    for item in analysis["objects"]:
+        model = by_name.get(item["name"])
+        if not model:
+            continue
+        mx, my = model["size_mm"]["x"], model["size_mm"]["y"]
+        ox, oy = item["size"]
+        # the extruded outline is about one line width smaller than the model
+        if abs(ox - mx) > 1.5 or abs(oy - my) > 1.5:
+            item["turned_by_slicer"] = True
+            problems.append(f"{item['name']} was turned when the slicer arranged the plate: it covers "
+                            f"{ox} x {oy} mm on the bed, the model is {mx} x {my} mm")
+    if analysis["warping"].get("risk") == "high":
+        problems.append("high warping risk (rule of thumb); see analyze_gcode for the reasoning")
+    return report, problems
 
 
 def slice_model(args):
-    model = checked_path(args.get("model"), "model")
-    if not os.path.isfile(model):
-        raise ToolError(f"model: {model} does not exist")
-    if not model.lower().endswith(MODEL_EXTENSIONS):
-        raise ToolError("model: the slicer takes .stl or .obj here; export the part as STL "
-                        "from the CAD app (SolidCraft: file.export with an .stl path)")
+    items = model_items(args)
+    native = None
+    for item in items:
+        if item["path"].lower().endswith(".3mf") and mesh.is_slicer_project(item["path"]):
+            if len(items) > 1:
+                raise ToolError("a slicer project (.3mf with settings) is sliced on its own, not with other models")
+            native = item["path"]
     printer = args.get("printer")
-    if not printer:
+    if not printer and not native:
         raise ToolError("printer: a printer preset name is required (see list_printers)")
 
-    machine = resolve("machine", printer)
-    if printer not in selectable("machine"):
-        raise ToolError(f"{printer!r} is a base preset, not a printer.{suggest(printer, list(selectable('machine')))}")
-    process = args.get("process") or machine.get("default_print_profile")
-    filament = args.get("filament") or first(machine.get("default_filament_profile"))
-    if not process or not filament:
-        raise ToolError("this printer has no default process/filament preset; pass process and filament")
-
-    overrides = args.get("overrides") or {}
-    if not isinstance(overrides, dict):
+    overrides = dict(args.get("overrides") or {})
+    if not isinstance(args.get("overrides") or {}, dict):
         raise ToolError("overrides must be an object of setting name to value")
+    tower = args.get("wipe_tower")
+    if tower is not None:
+        if not (isinstance(tower, dict) and "x" in tower and "y" in tower):
+            raise ToolError("wipe_tower is {\"x\": mm, \"y\": mm}, the tower's lower left corner on the bed")
+        overrides.setdefault("wipe_tower_x", tower["x"])
+        overrides.setdefault("wipe_tower_y", tower["y"])
     for key in overrides:
         if not re.fullmatch(r"[a-z0-9_]+", str(key)):
             raise ToolError(f"overrides: {key!r} is not a setting name (use names like layer_height)")
 
-    stem = os.path.splitext(os.path.basename(model))[0]
+    max_height = args.get("max_height_mm")
+    arrange = args.get("arrange")
+    if any(item["position"] for item in items):
+        if arrange:
+            raise ToolError("a model with `position` cannot be combined with arrange true")
+        arrange = False
+    if arrange is None:
+        arrange = True
+    if native and (max_height or any(i["position"] or i["rotation_z"] for i in items)):
+        raise ToolError("position, rotation_z and max_height_mm are not available for a slicer project; "
+                        "the project's own plate layout is used")
+    if not arrange and not native and not SLICER["placement"]:
+        raise ToolError(f"{SLICER['title']}'s console always arranges the parts itself; fixed positions "
+                        "(arrange false, position) need the bambustudio server")
+
+    first_path = items[0]["path"]
+    stem = os.path.splitext(os.path.basename(first_path))[0]
     out_dir = checked_path(
-        args.get("output_dir") or os.path.join(os.path.dirname(model), f"{stem}.{SLICER['name']}"), "output_dir"
+        args.get("output_dir") or os.path.join(os.path.dirname(first_path), f"{stem}.{SLICER['name']}"), "output_dir"
     )
     timeout = int(args.get("timeout_s") or 900)
 
     work = tempfile.mkdtemp(prefix="slicer-mcp-")
     try:
-        machine_file, _ = write_preset(work, "machine", printer)
-        process_file, _ = write_preset(work, "process", process)
-        filament_file, _ = write_preset(work, "filament", filament)
         raw = os.path.join(work, "out")
         os.mkdir(raw)
+        os.mkdir(os.path.join(work, "models"))
+        command = [os.path.join(APP_DIR, "AppRun"), *SLICER["args"], "--slice", "0", "--debug", "1",
+                   "--outputdir", raw, *SLICER["slice_args"]]
+        report = {"ok": False}
+        machine = None
+        process = filaments = None
+        if printer:
+            machine_file, machine = load_preset(work, "machine.json", "machine", printer)
+            if not printer.lower().endswith(".json") and printer not in selectable("machine"):
+                raise ToolError(f"{printer!r} is a base preset, not a printer."
+                                f"{suggest(printer, list(selectable('machine')))}")
+            process = args.get("process") or machine.get("default_print_profile")
+            filaments = args.get("filaments") or ([args["filament"]] if args.get("filament") else None) \
+                or [first(machine.get("default_filament_profile"))]
+            if not process or not all(filaments):
+                raise ToolError("this printer has no default process/filament preset; pass process and filament")
+            if not isinstance(filaments, list):
+                raise ToolError("filaments is a list of filament presets")
+            process_file, _ = load_preset(work, "process.json", "process", process)
+            filament_files = [load_preset(work, f"filament{i + 1}.json", "filament", ref)[0]
+                              for i, ref in enumerate(filaments)]
+            command += ["--load-settings", f"{machine_file};{process_file}",
+                        "--load-filaments", ";".join(filament_files)]
+            colours = args.get("colors") or PALETTE
+            if len(filaments) > 1:
+                if len(colours) < len(filaments):
+                    raise ToolError("colors: give one colour (#RRGGBB) per filament")
+                command.append("--filament-colour=" + ";".join(colours[:len(filaments)]))
+            report.update(printer=machine["name"], process=process, filaments=filaments)
+        elif any(args.get(k) for k in ("process", "filament", "filaments")):
+            raise ToolError("process and filament presets need `printer` as well")
 
-        command = [
-            os.path.join(APP_DIR, "AppRun"), *SLICER["args"], "--slice", "0", "--debug", "1",
-            "--outputdir", raw, *SLICER["slice_args"],
-            "--load-settings", f"{machine_file};{process_file}",
-            "--load-filaments", filament_file,
-        ]
+        if native:
+            models = []
+            command.append(native)
+            report["project"] = native
+        else:
+            models = prepare_models(items, os.path.join(work, "models"), max_height)
+            for model in models:
+                if not 1 <= model["filament"] <= len(filaments):
+                    raise ToolError(f"model filament {model['filament']}: only {len(filaments)} filament(s) given; "
+                                    "list them in `filaments`")
+            if not arrange:
+                command += ["--arrange", "0", "--orient", "0"]
+            if len(models) > 1 or len(filaments) > 1:
+                command += ["--load-filament-ids", ",".join(str(m["filament"]) for m in models)]
         if SLICER["project"]:
             command += ["--export-3mf", "project.3mf"]
         for key, value in overrides.items():
@@ -372,7 +542,7 @@ def slice_model(args):
             elif isinstance(value, list):
                 value = ",".join(str(v) for v in value)
             command.append(f"--{key.replace('_', '-')}={value}")
-        command.append(model)
+        command += [m["file"] for m in models]
 
         try:
             done = subprocess.run(
@@ -400,31 +570,34 @@ def slice_model(args):
             if text and text not in warnings:
                 warnings.append(text)
 
-        volume = build_volume(machine)
-        report = {
-            "ok": ok,
-            "printer": printer,
-            "process": process,
-            "filament": filament,
-            "overrides": overrides,
-            "build_volume_mm": volume,
-            "warnings": warnings,
-        }
+        report["ok"] = ok
+        report["overrides"] = overrides
+        if machine:
+            report["build_volume_mm"] = build_volume(machine)
+        if models:
+            report["models"] = [
+                {"file": os.path.basename(m["file"]), **{k: m[k] for k in
+                 ("filament", "size_mm", "rotated_deg", "cut_at_mm", "position") if k in m}}
+                for m in models
+            ]
+            report["arranged_by_slicer"] = bool(arrange)
+        report["warnings"] = warnings
         if ok:
             os.makedirs(out_dir, exist_ok=True)
-            plates = []
+            plates, problems = [], []
             for name in gcodes:
                 target = os.path.join(out_dir, name)
                 shutil.copyfile(os.path.join(raw, name), target)
-                plates.append(plate_report(target))
+                plate, found = plate_report(target, models, args.get("enclosed"))
+                plates.append(plate)
+                problems += [p for p in found if p not in problems]
             report["plates"] = plates
-            if model.lower().endswith(".stl"):
-                report["model_size_mm"] = stl_size(model)
+            report["problems"] = problems
             project = os.path.join(raw, "project.3mf")
             if os.path.isfile(project):
                 # the sliced project: open it in the slicer's window to
                 # review, change or print with exactly these settings
-                target = os.path.join(out_dir, f"{stem}.3mf")
+                target = os.path.join(out_dir, f"{stem}.sliced.3mf" if native else f"{stem}.3mf")
                 shutil.copyfile(project, target)
                 report["project_3mf"] = target
         else:
@@ -433,18 +606,49 @@ def slice_model(args):
             report["return_code"] = code if code is not None else done.returncode
             report["reason"] = RETURN_CODES.get(code) or result.get("error_string") or "slicing failed"
             report["errors"] = errors
-            if model.lower().endswith(".stl"):
-                size = stl_size(model)
-                if size:
-                    report["model_size_mm"] = size
             if code == -2 and overrides:
                 report["hint"] = "check the names and values in overrides against get_preset"
+            if any("prime tower" in e.lower() for e in errors):
+                report["hint"] = "set the prime tower's position with wipe_tower {x, y} (lower left corner, in mm)"
             if not errors and code != -2:
                 tail = [l for l in output.splitlines() if l.strip() and not LOG_LINE.match(l.strip())]
                 report["output_tail"] = tail[-15:]
         return report
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+# --------------------------------------------------------------------------
+# G-code tools
+# --------------------------------------------------------------------------
+def gcode_path(args):
+    path = checked_path(args.get("gcode"), "gcode")
+    if not os.path.isfile(path):
+        raise ToolError(f"gcode: {path} does not exist")
+    return path
+
+
+def analyze_gcode(args):
+    try:
+        return gcode.analyze(gcode_path(args), args.get("enclosed"))
+    except ValueError as error:
+        raise ToolError(str(error))
+
+
+def render_gcode(args):
+    path = gcode_path(args)
+    layer = args.get("layer", 1)
+    layer = 0 if layer in ("all", 0) else int(layer)
+    try:
+        fit = args.get("fit")
+        png, info = gcode.render(path, layer, int(args.get("width_px") or 900), bool(layer) if fit is None else bool(fit))
+    except ValueError as error:
+        raise ToolError(str(error))
+    target = f"{os.path.splitext(path)[0]}.{'all' if not layer else 'layer%d' % layer}.png"
+    with open(checked_path(target, "image"), "wb") as fh:
+        fh.write(png)
+    info["image"] = target
+    return info, png
 
 
 # --------------------------------------------------------------------------
@@ -563,31 +767,97 @@ TOOLS = [
     },
     {
         "name": "slice_model",
-        "description": "Slice a model with {app} to check that it prints: runs the slicer's own "
+        "description": "Slice one or several parts with {app} to check that they print: runs the slicer's own "
                        "validation (fits the build volume, settings are consistent) and reports print time, "
-                       "filament use, layer count, where the part was placed and the settings actually used. "
-                       "On failure, `reason` and `errors` say why. The G-code{project} is written next to the "
-                       "model in '<name>.{slicer}/' unless output_dir is given. The part is sliced in the orientation "
-                       "it was exported in, so export it with the face that should lie on the bed facing down (-Z).",
+                       "filament use, layer count and the settings actually used. Each plate also gets a `check` "
+                       "read from the G-code: where every object and the prime tower sit, first-layer footprint, "
+                       "supports, a rule-of-thumb warping risk. `problems` lists what needs attention (prime "
+                       "tower overlapping a part, a part turned by the slicer, something off the bed); read it "
+                       "even when `ok` is true. On failure, `reason` and `errors` say why. The G-code{project} "
+                       "is written next to the first model in '<name>.{slicer}/' unless output_dir is given. "
+                       "Parts are sliced in the orientation they were exported in, so export them with the face "
+                       "that should lie on the bed facing down (-Z). {placement}",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "model": {"type": "string", "description": "Path to an .stl (or .obj) file in the workspace."},
-                "printer": {"type": "string", "description": "Printer preset name from list_printers."},
-                "process": {"type": "string", "description": "Process preset (default: the printer's default)."},
-                "filament": {"type": "string", "description": "Filament preset (default: the printer's default)."},
+                "model": {"type": "string", "description": "Path to one .stl or .3mf file in the workspace. A 3MF "
+                          "with several objects becomes one part per object. A 3MF project saved by the slicer "
+                          "itself is sliced with its own plates and settings; `printer` is then optional."},
+                "models": {
+                    "type": "array",
+                    "description": "Several parts on one plate, instead of `model`. Each entry is a path or an object.",
+                    "items": {
+                        "type": ["string", "object"],
+                        "properties": {
+                            "path": {"type": "string"},
+                            "filament": {"type": "integer", "description": "Which entry of `filaments` prints it (1 = first)."},
+                            "rotation_z": {"type": "number", "description": "Turn the part about the vertical axis, in degrees, before slicing."},
+                            "position": {"type": "array", "items": {"type": "number"},
+                                         "description": "[x, y] of the part's centre on the bed in mm; turns automatic arranging off."},
+                        },
+                    },
+                },
+                "printer": {"type": "string", "description": "Printer preset name from list_printers, or the path of a printer preset .json file in the workspace."},
+                "process": {"type": "string", "description": "Process preset name or path of a .json preset file (default: the printer's default)."},
+                "filament": {"type": "string", "description": "Filament preset name or path of a .json preset file (default: the printer's default)."},
+                "filaments": {"type": "array", "items": {"type": "string"},
+                              "description": "Several filaments for a multi-colour or multi-material print, instead of `filament`. "
+                                             "A prime tower and the flushing between colours are then part of the result."},
+                "colors": {"type": "array", "items": {"type": "string"}, "description": "One #RRGGBB per filament (default: distinct colours)."},
                 "overrides": {
                     "type": "object",
                     "description": "Settings changed on top of the presets, by setting name, e.g. "
                                    "{\"layer_height\": 0.16, \"wall_loops\": 3, \"sparse_infill_density\": \"25%\", "
-                                   "\"enable_support\": true}.",
+                                   "\"enable_support\": true, \"curr_bed_type\": \"Textured PEI Plate\"}.",
                 },
+                "wipe_tower": {"type": "object", "description": "Lower left corner of the prime tower on the bed, {\"x\": mm, \"y\": mm}.",
+                               "properties": {"x": {"type": "number"}, "y": {"type": "number"}}},
+                "arrange": {"type": "boolean", "description": "true (default): the slicer arranges the parts. false: every part stays where "
+                            "its file puts it (the plate layout of a 3MF is kept)."},
+                "max_height_mm": {"type": "number", "description": "Slice only the lowest part of the models, up to this height: a quick "
+                                  "first-layers or bed-adhesion test without a separate model."},
+                "enclosed": {"type": "boolean", "description": "Whether the printer is enclosed; used by the warping estimate only."},
                 "output_dir": {"type": "string", "description": "Folder for the G-code (inside the workspace)."},
                 "timeout_s": {"type": "integer", "description": "Give up after this many seconds (default 900)."},
             },
-            "required": ["model", "printer"],
         },
         "run": slice_model,
+    },
+    {
+        "name": "analyze_gcode",
+        "description": "What the slicer's preview would show, read from a sliced .gcode file: position and size of "
+                       "every object and of the prime tower (with clearance and collision check), whether everything "
+                       "is on the bed, the first layer (footprint, contact area, brim, what is extruded), where "
+                       "supports are (layers, height range, share), extrusion by feature type, filament changes, "
+                       "layer times (shortest, longest, layers below the cooling minimum) and a rule-of-thumb "
+                       "warping estimate with its reasoning.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "gcode": {"type": "string", "description": "Path to a .gcode file in the workspace, e.g. from slice_model."},
+                "enclosed": {"type": "boolean", "description": "Whether the printer is enclosed; used by the warping estimate."},
+            },
+            "required": ["gcode"],
+        },
+        "run": analyze_gcode,
+    },
+    {
+        "name": "render_gcode",
+        "description": "Picture of a sliced .gcode file from above: one layer drawn with its extrusion lines coloured "
+                       "by feature type on the bed outline, or all layers at once (outer walls, supports, brim, "
+                       "prime tower) to see the plate layout. Returns the PNG and saves it next to the G-code.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "gcode": {"type": "string", "description": "Path to a .gcode file in the workspace."},
+                "layer": {"type": ["integer", "string"], "description": "Layer number, 1 = first layer (default), or \"all\"."},
+                "fit": {"type": "boolean", "description": "true: zoom to what is printed (default for a single layer). "
+                        "false: show the whole bed (default for \"all\")."},
+                "width_px": {"type": "integer", "description": "Image width in pixels (default 900)."},
+            },
+            "required": ["gcode"],
+        },
+        "run": render_gcode,
     },
 ]
 
@@ -607,33 +877,40 @@ def handle(message):
             "instructions": f"Checks that a 3D model prints by slicing it with {SLICER['title']} and "
                             f"its {SLICER['vendor']} printer presets. Typical flow: list_printers to find the printer preset, "
                             "optionally list_presets / get_preset to choose process and filament, then "
-                            "slice_model on an STL file exported from the CAD app.",
+                            "slice_model on an STL or 3MF file exported from the CAD app and read "
+                            "`problems` in its result. analyze_gcode and render_gcode look closer at the "
+                            "sliced G-code.",
         }
     if method == "ping":
         return {}
     if method == "tools/list":
         project = " and, as '<name>.3mf', the sliced project to open in the slicer" if SLICER["project"] else ""
+        placement = ("Parts can be given fixed positions (`position`, `arrange` false)." if SLICER["placement"] else
+                     "This slicer always arranges the parts itself and may turn them; fixed positions are not possible.")
         listed = []
         for tool in TOOLS:
             entry = {k: v for k, v in tool.items() if k != "run"}
-            entry["description"] = entry["description"].replace("{app}", SLICER["title"]).replace("{project}", project).replace("{slicer}", SLICER["name"])
+            entry["description"] = entry["description"].replace("{app}", SLICER["title"]).replace("{project}", project).replace("{slicer}", SLICER["name"]).replace("{placement}", placement)
             listed.append(entry)
         return {"tools": listed}
     if method == "tools/call":
         tool = next((t for t in TOOLS if t["name"] == params.get("name")), None)
         if tool is None:
             raise LookupError(f"unknown tool: {params.get('name')}")
+        image = None
         try:
             result = tool["run"](params.get("arguments") or {})
+            if isinstance(result, tuple):
+                result, image = result
             failed = False
         except ToolError as error:
             result, failed = {"error": str(error)}, True
         except Exception as error:  # keep the server alive; report the cause
             result, failed = {"error": f"{type(error).__name__}: {error}"}, True
-        return {
-            "content": [{"type": "text", "text": json.dumps(result, indent=1, ensure_ascii=False)}],
-            "isError": failed,
-        }
+        content = [{"type": "text", "text": json.dumps(result, indent=1, ensure_ascii=False)}]
+        if image:
+            content.append({"type": "image", "data": base64.b64encode(image).decode("ascii"), "mimeType": "image/png"})
+        return {"content": content, "isError": failed}
     raise LookupError(f"method not found: {method}")
 
 
