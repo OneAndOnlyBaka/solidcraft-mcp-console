@@ -11,7 +11,11 @@ HOME_DIR="/config"
 WORKSPACE_DIR="${HOME_DIR}/workspace"
 CODE_SERVER_DATA="${HOME_DIR}/.local/share/code-server"
 CODE_SERVER_EXT="${CODE_SERVER_DATA}/extensions"
-EXT_MARKER="${CODE_SERVER_EXT}/.claude-code-installed"
+# Extensions for the web console, from the Open VSX registry:
+#   Anthropic.claude-code   Claude Code itself
+#   thingraph.cad-viewer    3D preview of STL / STEP / OBJ files
+#   thingraph.gcode-viewer  toolpath preview of sliced G-code (and 3MF)
+CODE_SERVER_EXTENSIONS="Anthropic.claude-code thingraph.cad-viewer thingraph.gcode-viewer"
 
 echo "[solidcraft-mcp-init] setting up SolidCraft MCP + Claude Code web console"
 
@@ -40,27 +44,45 @@ mkdir -p "${WORKSPACE_DIR}" "${CODE_SERVER_EXT}"
 #    so changes show up live in the desktop tab); with no app running it
 #    falls back to a headless session. --allow-path lets the agent open/save
 #    designs anywhere in the shared workspace.
+#    "crealityprint" and "bambustudio" are this image's own MCP server
+#    around the console mode of each slicer, registered for the slicers the
+#    image was built with; it reads models from and writes G-code to the
+#    workspace.
+SLICER_SERVERS=""
+for SLICER in crealityprint bambustudio; do
+  if [ -d "/opt/${SLICER}" ]; then
+    SLICER_SERVERS="${SLICER_SERVERS},
+    \"${SLICER}\": {
+      \"command\": \"python3\",
+      \"args\": [\"/opt/slicer-mcp/server.py\", \"--slicer\", \"${SLICER}\", \"--allow-path\", \"${WORKSPACE_DIR}\"]
+    }"
+  fi
+done
 cat > "${WORKSPACE_DIR}/.mcp.json" <<EOF
 {
   "mcpServers": {
     "solidcraft": {
       "command": "solidcraft-cli",
       "args": ["mcp", "--allow-path", "${WORKSPACE_DIR}"]
-    }
+    }${SLICER_SERVERS}
   }
 }
 EOF
 
-# 2. Install the Claude Code extension into code-server's extension dir
-#    (only once — code-server hits the Open VSX registry over the network).
-if [ ! -f "${EXT_MARKER}" ]; then
-  if code-server --extensions-dir "${CODE_SERVER_EXT}" --user-data-dir "${CODE_SERVER_DATA}" \
-      --install-extension Anthropic.claude-code; then
-    touch "${EXT_MARKER}"
-  else
-    echo "[solidcraft-mcp-init] WARNING: could not install the Claude Code extension (offline?); will retry next boot"
+# 2. Install the extensions into code-server's extension dir (each only
+#    once — code-server hits the Open VSX registry over the network). The
+#    marker file is named after the extension, e.g. ".claude-code-installed".
+for EXT in ${CODE_SERVER_EXTENSIONS}; do
+  EXT_MARKER="${CODE_SERVER_EXT}/.${EXT#*.}-installed"
+  if [ ! -f "${EXT_MARKER}" ]; then
+    if code-server --extensions-dir "${CODE_SERVER_EXT}" --user-data-dir "${CODE_SERVER_DATA}" \
+        --install-extension "${EXT}"; then
+      touch "${EXT_MARKER}"
+    else
+      echo "[solidcraft-mcp-init] WARNING: could not install the ${EXT} extension (offline?); will retry next boot"
+    fi
   fi
-fi
+done
 
 chown -R abc:abc "${WORKSPACE_DIR}" "${CODE_SERVER_DATA}"
 # mkdir -p above runs as root and creates the parents root-owned; SolidCraft

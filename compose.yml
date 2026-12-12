@@ -4,6 +4,10 @@ services:
       context: .
       args:
         SOLIDCRAFT_VERSION: "${SOLIDCRAFT_VERSION:-0.28.0}"
+        # Optional slicers, each with its own MCP server (about 0.5 GB each);
+        # off unless set to "true" in .env.
+        INSTALL_CREALITY_PRINT: "${INSTALL_CREALITY_PRINT:-false}"
+        INSTALL_BAMBU_STUDIO: "${INSTALL_BAMBU_STUDIO:-false}"
     image: localhost/solidcraft-mcp-console:latest
     container_name: solidcraft-mcp-console
     shm_size: "1gb"

@@ -1,4 +1,6 @@
 # SolidCraft (on the linuxserver.io Selkies base) + its built-in MCP server
+# + optionally the Creality Print and Bambu Studio slicers, each with a small
+#   MCP server around its console mode
 # + a web console (code-server / VS Code Web) with the Claude Code extension
 # pre-installed and wired up to the running SolidCraft app.
 #
@@ -16,6 +18,21 @@ ARG CLAUDE_CODE_VERSION=latest
 #     --jq '.tag_name, (.assets[] | select(.name|test("amd64.deb$")) | .digest)'
 ARG CODE_SERVER_VERSION=4.146.0
 ARG CODE_SERVER_SHA256=e4825ae7afb441dfa63a4f579c121569de7c7958d2f35c3d18d803c8a3c7018f
+# The slicers are optional and off by default: set either to "true" to build
+# it into the image (each adds about 0.5 GB). Both are pinned to one AppImage of a
+# release and checked against the SHA-256 digest GitHub records for it. To
+# update: take tag, file name and digest from
+#   gh api repos/CrealityOfficial/CrealityPrint/releases/latest \
+#     --jq '.tag_name, (.assets[] | select(.name|test("AppImage$")) | .name, .digest)'
+# (bambulab/BambuStudio for the other; use its ubuntu24.04 AppImage).
+ARG INSTALL_CREALITY_PRINT=false
+ARG CREALITY_PRINT_TAG=v7.3.3
+ARG CREALITY_PRINT_APPIMAGE=CrealityPrint-V7.3.3.6465-x86_64-Release.AppImage
+ARG CREALITY_PRINT_SHA256=24797d80a9d68642c9edcdddafea7a3bad60293757630cd7970cbec8e232df35
+ARG INSTALL_BAMBU_STUDIO=false
+ARG BAMBU_STUDIO_TAG=v02.09.02.65
+ARG BAMBU_STUDIO_APPIMAGE=BambuStudio_ubuntu24.04-v02.09.02.65-20261208142859.AppImage
+ARG BAMBU_STUDIO_SHA256=7a94fed5e851157dd6ec18877a7657dd6d6407284c592736d3144555ed5bc04c
 
 ENV TITLE=SolidCraft \
     NO_GAMEPAD=true \
@@ -91,13 +108,66 @@ RUN \
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
 # ---------------------------------------------------------------------------
-# Desktop defaults (autostart SolidCraft, right-click menu) and the s6-overlay
-# hooks provided by the linuxserver base image.
+# Slicers (optional): Creality Print and Bambu Studio, from the upstream
+# AppImages. Each is unpacked to /opt/<name> (no FUSE in a container) and
+# used through its console mode by the MCP server in /opt/slicer-mcp, to
+# check that a part exported from SolidCraft prints. libwebkit2gtk and
+# libswscale are the runtime libraries the AppImages do not bundle; python3
+# runs the MCP server. The launchers select GTK's X11 backend: on the
+# Wayland desktop the windows never appear otherwise (they run through
+# Xwayland, like SolidCraft).
 # ---------------------------------------------------------------------------
+RUN \
+  install_slicer() { \
+    name="$1"; url="$2"; sha="$3"; \
+    echo "**** install ${name} ****" && \
+    cd /tmp && \
+    curl -fsSLo slicer.AppImage "${url}" && \
+    echo "${sha}  slicer.AppImage" | sha256sum -c - && \
+    chmod +x slicer.AppImage && \
+    ./slicer.AppImage --appimage-extract >/dev/null && \
+    mv squashfs-root "/opt/${name}" && \
+    rm slicer.AppImage && \
+    chown -R root:root "/opt/${name}" && \
+    chmod -R a+rX,go-w "/opt/${name}" && \
+    printf '#!/bin/sh\nexport GDK_BACKEND="${GDK_BACKEND:-x11}"\nexec /opt/%s/AppRun "$@"\n' "${name}" \
+      > "/usr/local/bin/${name}" && \
+    chmod +x "/usr/local/bin/${name}"; \
+  } && \
+  if [ "${INSTALL_CREALITY_PRINT}" = "true" ]; then \
+    install_slicer crealityprint \
+      "https://github.com/CrealityOfficial/CrealityPrint/releases/download/${CREALITY_PRINT_TAG}/${CREALITY_PRINT_APPIMAGE}" \
+      "${CREALITY_PRINT_SHA256}"; \
+  fi && \
+  if [ "${INSTALL_BAMBU_STUDIO}" = "true" ]; then \
+    install_slicer bambustudio \
+      "https://github.com/bambulab/BambuStudio/releases/download/${BAMBU_STUDIO_TAG}/${BAMBU_STUDIO_APPIMAGE}" \
+      "${BAMBU_STUDIO_SHA256}"; \
+  fi && \
+  if [ -d /opt/crealityprint ] || [ -d /opt/bambustudio ]; then \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+      libwebkit2gtk-4.1-0 \
+      libswscale8 \
+      python3; \
+  fi && \
+  echo "**** cleanup ****" && \
+  apt-get autoclean && \
+  rm -rf /var/lib/apt/lists/* /var/tmp/* /tmp/*
+
+# ---------------------------------------------------------------------------
+# Desktop defaults (autostart SolidCraft, right-click menu), the slicer MCP
+# server and the s6-overlay hooks provided by the linuxserver base image.
+# Menu entries of slicers that were left out are removed.
+# ---------------------------------------------------------------------------
+COPY rootfs/opt/ /opt/
 COPY rootfs/defaults/ /defaults/
 COPY rootfs/custom-cont-init.d/ /custom-cont-init.d/
 COPY rootfs/custom-services.d/ /custom-services.d/
-RUN chmod +x /custom-cont-init.d/*.sh /custom-services.d/*
+RUN chmod +x /custom-cont-init.d/*.sh /custom-services.d/* && \
+  for name in crealityprint bambustudio; do \
+    [ -d "/opt/${name}" ] || sed -i "\\#/usr/local/bin/${name}<#d" /defaults/menu.xml /defaults/menu_wayland.xml; \
+  done
 
 ENV CODE_SERVER_PORT=8080
 

@@ -2,10 +2,12 @@
 
 [![M8ven Score](https://m8ven.ai/badge/mcp/oneandonlybaka-solidcraft-mcp-console-4jfc8z?v=f0dd37242d1836287ba65c83f6ab14a0)](https://m8ven.ai/mcp/oneandonlybaka-solidcraft-mcp-console-4jfc8z?s=readme)
 
-SolidCraft, its MCP server and a Claude Code web console in a single container: describe a part in
-plain language and watch Claude build it live in the CAD app, all from a browser.
+SolidCraft, its MCP server and a Claude Code web console in a single container: describe a part
+in plain language and watch Claude build it live in the CAD app, all from a browser. Optionally
+the Creality Print and Bambu Studio slicers are built in too, so Claude can check that the part
+prints on your printer.
 
-The container wires three things together:
+The container wires four things together:
 
 1. **[SolidCraft](https://github.com/tangency-labs/solidcraft) desktop**, a parametric CAD app,
    installed from the upstream `.deb` release on top of
@@ -15,23 +17,30 @@ The container wires three things together:
    every change the agent makes shows up in the desktop tab. With no app running it falls back to a
    headless session.
 3. **A web console for Claude Code**: [code-server](https://github.com/coder/code-server) (VS Code
-   in the browser) with the `Anthropic.claude-code` extension. The workspace it opens already
-   registers the `solidcraft` MCP server.
+   in the browser) with the `Anthropic.claude-code` extension, plus Thingraph's CAD Viewer and
+   GCode Viewer extensions to look at parts and toolpaths. The workspace it opens already
+   registers both MCP servers.
+4. **Slicers with an MCP server (optional, off by default)**:
+   [Creality Print](https://github.com/CrealityOfficial/CrealityPrint) (`crealityprint`) and
+   [Bambu Studio](https://github.com/bambulab/BambuStudio) (`bambustudio`). Neither has an MCP
+   server of its own, so this repository adds a small one around their console mode. Claude uses
+   it to slice an exported part for a given printer and read back whether it fits, whether the
+   settings are valid, and the print time and filament use.
 
-All three run in the same container as the same user, so the MCP server reaches the app over
+All four run in the same container as the same user, so the MCP server reaches the app over
 `localhost` and no cross-container networking is needed.
 
 > This is an unofficial community project. It is not affiliated with or endorsed by Anthropic,
-> Tangency Labs, LinuxServer.io or Coder.
+> Tangency Labs, Creality, Bambu Lab, LinuxServer.io or Coder.
 
 ## Requirements
 
 - A Linux x86_64 host (SolidCraft is installed from its `linux-x86_64` package).
 - Docker with the Compose plugin, or Podman with `podman-compose`.
-- Internet access during the build and on first start (the Claude Code extension is downloaded
+- Internet access during the build and on first start (the console's extensions are downloaded
   then).
 - A Claude account to log in to Claude Code.
-- About 5 GB of disk space for the image.
+- About 4.5 GB of disk space for the image (about 6 GB with both slicers).
 
 ## Quick start
 
@@ -51,12 +60,61 @@ The first build takes a few minutes. Then open:
 ### Connect Claude Code to SolidCraft
 
 1. Open the web console on port 8080. It opens `/config/workspace`, which contains a `.mcp.json`
-   registering the `solidcraft` MCP server.
+   registering the `solidcraft` MCP server (and `crealityprint` / `bambustudio` if you built the
+   slicers in).
 2. Open a terminal (``Ctrl+` ``), run `claude` and log in (once; the login is kept in the volume).
-3. Approve the `solidcraft` MCP server when asked. `claude mcp list` shows "Pending approval" until
-   you do.
+3. Approve the MCP servers when asked. `claude mcp list` shows
+   "Pending approval" until you do.
 4. Ask for something, e.g. *"create a 40×20×10 mm block with a 6 mm hole through the middle"*, and
    watch it happen in the SolidCraft tab on port 3001.
+
+### Check that a part prints
+
+This needs at least one slicer in the image. They are off by default: set
+`INSTALL_CREALITY_PRINT=true` and/or `INSTALL_BAMBU_STUDIO=true` in `.env` and rebuild
+(`docker compose up -d --build`). Each adds its MCP server and a desktop menu entry.
+
+Once a part exists, ask for the check and name your printer, e.g. *"export the part as STL and
+check that it prints on a K1C with a 0.4 nozzle in PETG"* or *"... on a Bambu Lab A1 in PLA"*.
+Claude exports the part from SolidCraft and slices it with the slicer for that printer. Each
+slicer has its own MCP server, `crealityprint` (Creality printers) and `bambustudio` (Bambu Lab
+printers), with the same four tools:
+
+| Tool | What it does |
+|---|---|
+| `list_printers` | Printer presets the slicer ships, with nozzle size, build volume and default process and filament. |
+| `list_presets` | Process (quality) or filament presets made for one printer. |
+| `get_preset` | The settings of a preset: layer height, walls, infill, supports, speeds, temperatures. |
+| `slice_model` | Slices an `.stl` or `.obj` file with a printer, process and filament preset, plus optional setting overrides such as `{"layer_height": 0.16, "enable_support": true}`. |
+
+`slice_model` reports print time, filament use, layer count and the settings that were actually
+used. If the part does not fit the build volume or the settings fail the slicer's validation, it
+reports the slicer's reason instead, for example that a filament does not suit the selected build
+plate. The output is written next to the model, in `<name>.crealityprint/` or
+`<name>.bambustudio/`:
+
+- `plate_1.gcode`, the sliced G-code.
+- With Bambu Studio also `<name>.3mf`, the sliced project. Open it in Bambu Studio to review,
+  change or print the part with exactly the settings that were checked.
+
+Limits:
+
+- The slicers' console mode is used with meshes only, so export parts as STL.
+- The part is sliced in the orientation it was exported in and is placed automatically on the
+  bed. Model it with the face that should lie on the bed facing down.
+- Only the presets shipped with the slicer are used, not presets you created in its GUI. Each
+  server offers its own maker's printers.
+- The servers validate and slice. They do not send anything to a printer.
+
+To look at the results in the web console, click a file in the explorer: the
+[CAD Viewer](https://open-vsx.org/extension/thingraph/cad-viewer) extension opens exported parts
+(STL, STEP, OBJ) in 3D and the
+[GCode Viewer](https://open-vsx.org/extension/thingraph/gcode-viewer) extension shows the sliced
+toolpath of a `.gcode` file (it also opens 3MF). Both are third-party extensions installed from
+Open VSX on first start.
+
+The slicers' windows are also available on the desktop (right-click menu, "Creality Print" and
+"Bambu Studio").
 
 ## Configuration
 
@@ -72,6 +130,8 @@ Copy `.env.example` to `.env` to change any of these. All are optional.
 | `PUID` / `PGID` | `1000` | User and group the apps run as inside the container. |
 | `TZ` | `Etc/UTC` | Timezone. |
 | `SOLIDCRAFT_VERSION` | `0.28.0` | SolidCraft release installed at build time (`latest` = newest; newer releases are untested here). The package is checked against the release's `SHA256SUMS.txt`. Rebuild after changing it. |
+| `INSTALL_CREALITY_PRINT` | `false` | Build Creality Print and its MCP server into the image (about 0.5 GB). Rebuild after changing it. |
+| `INSTALL_BAMBU_STUDIO` | `false` | Build Bambu Studio and its MCP server into the image (about 0.5 GB). Rebuild after changing it. |
 
 ### Your data
 
@@ -109,8 +169,9 @@ account, so the defaults are conservative:
   dropped, the default seccomp profile stays on and the process count is capped (`pids_limit`).
 - **Pinned, verified downloads.** SolidCraft (pinned to `0.28.0`, checked against the release's
   `SHA256SUMS.txt`) and code-server (pinned, checked against the release asset's SHA-256) are
-  installed from `.deb` files; no install script is piped into a shell. Node.js comes from the
-  signed apt repository already configured in the base image.
+  installed from `.deb` files; no install script is piped into a shell. Creality Print and
+  Bambu Studio are each one pinned AppImage, checked against the release asset's SHA-256. Node.js comes from the signed apt
+  repository already configured in the base image.
 
 Password and basic auth travel in plain HTTP. Off your own machine, keep the container on a
 trusted network or behind a reverse proxy with TLS, and do not expose it to the internet directly.
@@ -120,6 +181,10 @@ per-launch token. The MCP server may only touch files in `/config/workspace`, pl
 designs it opens or saves and SolidCraft's recovery folder; change the `--allow-path` argument in
 `rootfs/custom-cont-init.d/10-solidcraft-mcp.sh` to widen that.
 
+The slicer MCP server is a single Python file using only the standard library. It reads models
+from and writes its output to `/config/workspace` only (its own `--allow-path`), opens no network
+connection and runs the slicer as the same unprivileged user.
+
 If the desktop misbehaves with some app, the Selkies base image suggests
 `seccomp=unconfined`; a commented line for it is in `compose.yml`.
 
@@ -127,12 +192,13 @@ If the desktop misbehaves with some app, the Selkies base image suggests
 
 ```
 solidcraft-mcp-console/
-├── Dockerfile                    # Selkies base + SolidCraft .deb + Node.js + code-server .deb + Claude Code CLI
+├── Dockerfile                    # Selkies base + SolidCraft .deb + Node.js + code-server .deb + Claude Code CLI + optional slicers
 ├── compose.yml                   # ports, volume, environment
 ├── .env.example                  # optional settings
 └── rootfs/
+    ├── opt/slicer-mcp/server.py                 # MCP server around the slicers' console mode
     ├── defaults/                              # autostart SolidCraft, right-click menu
-    ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extension
+    ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions
     └── custom-services.d/code-server            # runs code-server as a supervised service
 ```
 
@@ -140,20 +206,30 @@ On start, SolidCraft launches in the Selkies desktop and writes its control port
 `/config/.local/share/solidcraft`. Claude Code starts `solidcraft-cli mcp` from the workspace's
 `.mcp.json`; the CLI reads those files and bridges to the running app.
 
+The slicer servers do not need the slicer's window. Both run the same file,
+`/opt/slicer-mcp/server.py`, with `--slicer crealityprint` or `--slicer bambustudio`. For each
+`slice_model` call it writes the chosen presets with their inherited values resolved to a
+temporary folder and runs the slicer's console mode on the model (`--slice 0`), then reads the
+result and the statistics from the G-code.
+
 ## Troubleshooting
 
 - **Is the app up?** `docker exec solidcraft-mcp-console cat /config/.local/share/solidcraft/control/current.port`
   prints the control port once SolidCraft is running.
 - **Claude does not see the MCP server.** Run `claude mcp list` in `/config/workspace`. "Pending
   approval" means you still have to approve it in Claude Code.
-- **The Claude Code extension is missing.** It is installed on first start and needs network
-  access; the container log (`docker logs solidcraft-mcp-console`) says so if it failed. It is
-  retried on every start.
+- **An extension is missing (Claude Code, CAD Viewer, GCode Viewer).** They are installed on first
+  start and need network access; the container log (`docker logs solidcraft-mcp-console`) says so
+  if one failed. It is retried on every start.
+- **Slicing fails with an unknown setting.** Override names are the slicer's setting names
+  (`layer_height`, `wall_loops`, `sparse_infill_density`, ...). `get_preset` with `all` lists them.
+- **Update a slicer.** Change its tag, file name and SHA-256 (`CREALITY_PRINT_*` or
+  `BAMBU_STUDIO_*`) at the top of the `Dockerfile` (the comment there shows how to look them up) and rebuild.
 - **Update SolidCraft or Claude Code.** Rebuild without the cache:
   `docker compose build --no-cache && docker compose up -d`.
 
 ## License
 
-The files in this repository are released under the [MIT License](LICENSE). SolidCraft, the
-LinuxServer.io base image, code-server, Claude Code and its extension are separate projects under
+The files in this repository are released under the [MIT License](LICENSE). SolidCraft,
+Creality Print, Bambu Studio, the LinuxServer.io base image, code-server, Claude Code and its extension are separate projects under
 their own licenses and terms; building the image downloads them from their publishers.
