@@ -33,6 +33,9 @@ ARG INSTALL_BAMBU_STUDIO=false
 ARG BAMBU_STUDIO_TAG=v02.09.02.65
 ARG BAMBU_STUDIO_APPIMAGE=BambuStudio_ubuntu24.04-v02.09.02.65-20261208142859.AppImage
 ARG BAMBU_STUDIO_SHA256=7a94fed5e851157dd6ec18877a7657dd6d6407284c592736d3144555ed5bc04c
+# Stress check (FEM) of a part, with its own MCP server: optional, off by
+# default. "true" adds Gmsh, NumPy and SciPy from Debian (about 0.3 GB).
+ARG INSTALL_FEM=false
 
 ENV TITLE=SolidCraft \
     NO_GAMEPAD=true \
@@ -156,8 +159,27 @@ RUN \
   rm -rf /var/lib/apt/lists/* /var/tmp/* /tmp/*
 
 # ---------------------------------------------------------------------------
-# Desktop defaults (autostart SolidCraft, right-click menu), the slicer MCP
-# server and the s6-overlay hooks provided by the linuxserver base image.
+# Stress check (optional): the MCP server in /opt/fem-mcp meshes a STEP file
+# with Gmsh and solves the linear statics with NumPy/SciPy. All three come
+# from Debian's signed repository; CalculiX is not packaged for this release.
+# ---------------------------------------------------------------------------
+RUN \
+  if [ "${INSTALL_FEM}" = "true" ]; then \
+    echo "**** install fem (gmsh, numpy, scipy) ****" && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends \
+      python3 \
+      python3-gmsh \
+      python3-numpy \
+      python3-scipy && \
+    touch /opt/.fem-installed && \
+    apt-get autoclean && \
+    rm -rf /var/lib/apt/lists/* /var/tmp/* /tmp/*; \
+  fi
+
+# ---------------------------------------------------------------------------
+# Desktop defaults (autostart SolidCraft, right-click menu), the slicer and
+# stress-check MCP servers and the s6-overlay hooks provided by the linuxserver base image.
 # Menu entries of slicers that were left out are removed.
 # ---------------------------------------------------------------------------
 COPY rootfs/opt/ /opt/

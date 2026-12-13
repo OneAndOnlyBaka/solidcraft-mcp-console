@@ -8,6 +8,8 @@ services:
         # off unless set to "true" in .env.
         INSTALL_CREALITY_PRINT: "${INSTALL_CREALITY_PRINT:-false}"
         INSTALL_BAMBU_STUDIO: "${INSTALL_BAMBU_STUDIO:-false}"
+        # Optional stress check (FEM) with its own MCP server (about 0.3 GB).
+        INSTALL_FEM: "${INSTALL_FEM:-false}"
     image: localhost/solidcraft-mcp-console:latest
     container_name: solidcraft-mcp-console
     shm_size: "1gb"

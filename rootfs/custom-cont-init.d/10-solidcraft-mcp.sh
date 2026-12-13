@@ -59,6 +59,15 @@ for SLICER in crealityprint bambustudio; do
     }"
   fi
 done
+#    "fem" is the stress check (does the part hold the load), registered if
+#    the image was built with INSTALL_FEM=true.
+if [ -f /opt/.fem-installed ]; then
+  SLICER_SERVERS="${SLICER_SERVERS},
+    \"fem\": {
+      \"command\": \"python3\",
+      \"args\": [\"/opt/fem-mcp/server.py\", \"--allow-path\", \"${WORKSPACE_DIR}\"]
+    }"
+fi
 cat > "${WORKSPACE_DIR}/.mcp.json" <<EOF
 {
   "mcpServers": {

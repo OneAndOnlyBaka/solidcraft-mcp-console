@@ -5,7 +5,7 @@
 SolidCraft, its MCP server and a Claude Code web console in a single container: describe a part
 in plain language and watch Claude build it live in the CAD app, all from a browser. Optionally
 the Creality Print and Bambu Studio slicers are built in too, so Claude can check that the part
-prints on your printer.
+prints on your printer, and a stress check that tells whether it holds a load.
 
 The container wires four things together:
 
@@ -40,7 +40,8 @@ All four run in the same container as the same user, so the MCP server reaches t
 - Internet access during the build and on first start (the console's extensions are downloaded
   then).
 - A Claude account to log in to Claude Code.
-- About 4.5 GB of disk space for the image (about 6 GB with both slicers).
+- About 4.5 GB of disk space for the image (about 6 GB with both slicers, 0.3 GB more with the
+  stress check).
 
 ## Quick start
 
@@ -142,6 +143,43 @@ third-party extensions installed from Open VSX on first start.
 The slicers' windows are also available on the desktop (right-click menu, "Creality Print" and
 "Bambu Studio").
 
+### Check that a part holds a load
+
+This needs the stress check in the image. It is off by default: set `INSTALL_FEM=true` in `.env`
+and rebuild. It adds the `fem` MCP server.
+
+Ask for it with the load case, e.g. *"export the bracket as STEP and check whether it holds 40 N
+pulling sideways on the top edge when the base is screwed down, printed in PETG"*. The server has
+three tools:
+
+| Tool | What it does |
+|---|---|
+| `list_materials` | Materials it knows, with typical stiffness and strength of printed parts. |
+| `list_faces` | The faces of a part: id, kind, area, centre, bounding box, normal. |
+| `analyze_part` | Holds some faces, puts forces on others and computes stress and displacement. |
+
+`analyze_part` takes a STEP file with one solid body, the faces that are held, forces in newtons
+on other faces and optionally the part's own weight. A face is picked by its id, by a point on it
+or by a side of the part (`{"side": "-z"}`). It reports the largest displacement, the largest
+von Mises stress, a safety factor against the material's strength and a second one for tension
+across the print layers (set `build_direction` to how the part is printed). The results go next
+to the model, in `<name>.fem/`: a picture of the stress on the deformed part, `result.json` and
+`result.vtk` for ParaView.
+
+Read the result as a design aid, not as a proof of strength:
+
+- It is a linear static analysis of a solid, uniform part: small displacements, no contact
+  between parts, no buckling, no fatigue or creep.
+- A printed part is weaker than that model where the infill is sparse and across its layers.
+  `stiffness_factor` and `strength_factor` scale the material for sparse infill; the layer check
+  uses a typical share of the strength per material.
+- The material values in the table are typical ones. For anything that matters, pass the values
+  from the data sheet of your filament.
+- Stress at sharp inside corners and at the edge of a held face grows with a finer mesh. Compare
+  variants with the same mesh size, and round such corners in the design.
+
+It is good at comparing two variants of a part and at showing where the weak spot is.
+
 ## Configuration
 
 Copy `.env.example` to `.env` to change any of these. All are optional.
@@ -157,6 +195,7 @@ Copy `.env.example` to `.env` to change any of these. All are optional.
 | `TZ` | `Etc/UTC` | Timezone. |
 | `SOLIDCRAFT_VERSION` | `0.28.0` | SolidCraft release installed at build time (`latest` = newest; newer releases are untested here). The package is checked against the release's `SHA256SUMS.txt`. Rebuild after changing it. |
 | `INSTALL_CREALITY_PRINT` | `false` | Build Creality Print and its MCP server into the image (about 0.5 GB). Rebuild after changing it. |
+| `INSTALL_FEM` | `false` | Build the stress check (Gmsh, NumPy, SciPy) and its MCP server into the image (about 0.3 GB). Rebuild after changing it. |
 | `INSTALL_BAMBU_STUDIO` | `false` | Build Bambu Studio and its MCP server into the image (about 0.5 GB). Rebuild after changing it. |
 
 ### Your data
@@ -209,7 +248,9 @@ designs it opens or saves and SolidCraft's recovery folder; change the `--allow-
 
 The slicer MCP server is three Python files using only the standard library. It reads models
 from and writes its output to `/config/workspace` only (its own `--allow-path`), opens no network
-connection and runs the slicer as the same unprivileged user.
+connection and runs the slicer as the same unprivileged user. The stress-check server is two
+Python files with the same restriction to `/config/workspace`; Gmsh, NumPy and SciPy come from
+Debian's signed repository.
 
 If the desktop misbehaves with some app, the Selkies base image suggests
 `seccomp=unconfined`; a commented line for it is in `compose.yml`.
@@ -226,6 +267,9 @@ solidcraft-mcp-console/
     │   ├── server.py                            #   tools, presets, running the slicer
     │   ├── mesh.py                              #   STL / 3MF reading, turning, cutting
     │   └── gcode.py                             #   G-code analysis and layer pictures
+    ├── opt/fem-mcp/                             # MCP server for the stress check
+    │   ├── server.py                            #   tools, materials, report
+    │   └── fem.py                               #   meshing (Gmsh), solver (NumPy/SciPy), picture
     ├── defaults/                              # autostart SolidCraft, right-click menu
     ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions
     └── custom-services.d/code-server            # runs code-server as a supervised service
@@ -251,6 +295,8 @@ and the plate check from the G-code.
 - **An extension is missing (Claude Code, CAD Viewer, GCode Viewer, PDF viewer).** They are installed on first
   start and need network access; the container log (`docker logs solidcraft-mcp-console`) says so
   if one failed. It is retried on every start.
+- **The stress check says the system is singular or the result is huge.** The held faces do not
+  stop the part from moving. Hold a whole face, not an edge, and check the ids with `list_faces`.
 - **Slicing fails with an unknown setting.** Override names are the slicer's setting names
   (`layer_height`, `wall_loops`, `sparse_infill_density`, ...). `get_preset` with `all` lists them.
 - **Update a slicer.** Change its tag, file name and SHA-256 (`CREALITY_PRINT_*` or
@@ -261,5 +307,5 @@ and the plate check from the G-code.
 ## License
 
 The files in this repository are released under the [MIT License](LICENSE). SolidCraft,
-Creality Print, Bambu Studio, the LinuxServer.io base image, code-server, Claude Code and its extension are separate projects under
+Creality Print, Bambu Studio, Gmsh, NumPy, SciPy, the LinuxServer.io base image, code-server, Claude Code and its extension are separate projects under
 their own licenses and terms; building the image downloads them from their publishers.
