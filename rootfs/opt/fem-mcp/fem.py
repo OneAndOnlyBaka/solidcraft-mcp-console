@@ -72,9 +72,9 @@ def gradients(X, dN):
 
 
 def strain_matrix(G):
-    """B (E, 6, 30) for strains [xx, yy, zz, xy, yz, zx] (engineering shear)."""
+    """B (E, 6, 3 * nodes) for strains [xx, yy, zz, xy, yz, zx] (engineering shear)."""
     E = G.shape[0]
-    B = np.zeros((E, 6, 30))
+    B = np.zeros((E, 6, 3 * G.shape[1]))
     B[:, 0, 0::3] = G[:, :, 0]
     B[:, 1, 1::3] = G[:, :, 1]
     B[:, 2, 2::3] = G[:, :, 2]
@@ -87,38 +87,49 @@ def strain_matrix(G):
     return B
 
 
+
 # --------------------------------------------------------------------------
 # Geometry (Gmsh session)
 # --------------------------------------------------------------------------
+def _load(path):
+    """Start a fresh Gmsh session with the part in it."""
+    if gmsh.isInitialized():
+        gmsh.finalize()
+    gmsh.initialize(readConfigFiles=False, interruptible=False)
+    gmsh.option.setNumber("General.Terminal", 0)
+    gmsh.option.setNumber("General.NumThreads", 4)
+    # boxes from a triangulation: those from spline control points can be several times too large
+    gmsh.option.setNumber("Geometry.OCCBoundsUseStl", 1)
+    gmsh.model.add("part")
+    try:
+        gmsh.model.occ.importShapes(path)
+        gmsh.model.occ.synchronize()
+    except Exception as error:
+        raise FemError(f"cannot read {path}: {error}")
+    volumes = gmsh.model.getEntities(3)
+    if not volumes:
+        raise FemError("the file contains no solid body (surfaces only?); export a solid as STEP")
+    if len(volumes) > 1:
+        # one part: bodies that touch or overlap are joined
+        try:
+            gmsh.model.occ.fuse(volumes[:1], volumes[1:])
+            gmsh.model.occ.synchronize()
+        except Exception as error:
+            raise FemError(f"the file has {len(volumes)} bodies that could not be joined: {error}")
+        if len(gmsh.model.getEntities(3)) > 1:
+            raise FemError(f"the file has {len(gmsh.model.getEntities(3))} separate bodies; "
+                           "analyse one part at a time (export only that body)")
+
+
 @contextlib.contextmanager
 def geometry(path):
     """Open a STEP/IGES/BREP file; yields once the solid is loaded."""
-    gmsh.initialize(readConfigFiles=False, interruptible=False)
     try:
-        gmsh.option.setNumber("General.Terminal", 0)
-        gmsh.option.setNumber("General.NumThreads", 4)
-        gmsh.model.add("part")
-        try:
-            gmsh.model.occ.importShapes(path)
-            gmsh.model.occ.synchronize()
-        except Exception as error:
-            raise FemError(f"cannot read {path}: {error}")
-        volumes = gmsh.model.getEntities(3)
-        if not volumes:
-            raise FemError("the file contains no solid body (surfaces only?); export a solid as STEP")
-        if len(volumes) > 1:
-            # one part: bodies that touch or overlap are joined
-            try:
-                gmsh.model.occ.fuse(volumes[:1], volumes[1:])
-                gmsh.model.occ.synchronize()
-            except Exception as error:
-                raise FemError(f"the file has {len(volumes)} bodies that could not be joined: {error}")
-            if len(gmsh.model.getEntities(3)) > 1:
-                raise FemError(f"the file has {len(gmsh.model.getEntities(3))} separate bodies; "
-                               "analyse one part at a time (export only that body)")
+        _load(path)
         yield
     finally:
-        gmsh.finalize()
+        if gmsh.isInitialized():
+            gmsh.finalize()
 
 
 def model_box():
@@ -205,29 +216,52 @@ def select(selector, what):
     raise FemError(f"{what}: a face is given as an id, {{\"point\": [x, y, z]}} or {{\"side\": \"-z\"}}")
 
 
-def mesh(size, max_nodes):
+def _tetrahedra(path, size):
+    """Mesh the open geometry with elements up to `size`; returns the size that worked.
+
+    Where a rounding runs out almost flat into a face, coarse triangles of one
+    cut through the other and the volume cannot be filled. Another surface
+    mesher usually avoids that; if not, smaller elements do. After a failure
+    a Gmsh session yields no volume mesh any more, so each new try starts a new
+    one (the face numbers stay the same).
+    """
+    reason = None
+    for shrink in (1.0, 0.7, 0.5):
+        for algorithm in (6, 1):  # Frontal-Delaunay (Gmsh's default), MeshAdapt
+            if reason:
+                _load(path)
+            gmsh.model.mesh.clear()
+            gmsh.option.setNumber("Mesh.ElementOrder", 2)
+            gmsh.option.setNumber("Mesh.SecondOrderLinear", 1)  # straight edges: no inverted elements
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 10)
+            gmsh.option.setNumber("Mesh.Algorithm3D", 1)
+            gmsh.option.setNumber("Mesh.MeshSizeMax", size * shrink)
+            gmsh.option.setNumber("Mesh.MeshSizeMin", size * shrink / 8.0)
+            gmsh.option.setNumber("Mesh.Algorithm", algorithm)
+            try:
+                gmsh.model.mesh.generate(3)
+            except Exception as error:
+                reason = reason or error
+                continue
+            if len(gmsh.model.mesh.getElementsByType(11)[0]):
+                return size * shrink
+            reason = reason or "no volume elements; is the body a closed solid?"
+    raise FemError(f"meshing failed, also with smaller elements: {reason}")
+
+
+def mesh(path, size, max_nodes):
     """Second-order tetrahedra; coarsened if the mesh would get too large."""
     lo, hi = model_box()
     diagonal = float(np.linalg.norm(hi - lo))
     chosen = size is not None
     size = float(size) if chosen else diagonal / 18.0
-    gmsh.option.setNumber("Mesh.ElementOrder", 2)
-    gmsh.option.setNumber("Mesh.SecondOrderLinear", 1)  # straight edges: no inverted elements
-    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 10)
-    gmsh.option.setNumber("Mesh.Algorithm3D", 1)
     for attempt in range(5):
-        gmsh.model.mesh.clear()
-        gmsh.option.setNumber("Mesh.MeshSizeMax", size)
-        gmsh.option.setNumber("Mesh.MeshSizeMin", size / 8.0)
-        try:
-            gmsh.model.mesh.generate(3)
-        except Exception as error:
-            raise FemError(f"meshing failed: {error}")
+        used = _tetrahedra(path, size)
         tags, coords, _ = gmsh.model.mesh.getNodes()
         if len(tags) <= max_nodes:
             break
         if chosen:
-            raise FemError(f"mesh_size {size:g} mm gives {len(tags)} nodes, more than the limit of {max_nodes}; "
+            raise FemError(f"mesh_size {used:g} mm gives {len(tags)} nodes, more than the limit of {max_nodes}; "
                            "use a larger mesh_size or raise max_nodes")
         size *= 1.35
     else:
@@ -243,12 +277,54 @@ def mesh(size, max_nodes):
     for _, tag in gmsh.model.getEntities(2):
         _, tris = gmsh.model.mesh.getElementsByType(9, tag)
         surface[tag] = index[tris.astype(np.int64)].reshape(-1, 6)
-    return nodes, tets, surface, size
+    return nodes, tets, surface, used
 
 
 # --------------------------------------------------------------------------
 # Solver
 # --------------------------------------------------------------------------
+class Solver:
+    """Conjugate gradients with a coarse grid of blocks that move as rigid bodies."""
+
+    def __init__(self, K, points, free, block):
+        self.free = free
+        self.K = K[free][:, free]
+        self.diagonal = self.K.diagonal()
+        node, axis = free // 3, free % 3
+        cells = np.floor((points[node] - points.min(axis=0)) / block + 1e-9).astype(np.int64)
+        _, group = np.unique(cells, axis=0, return_inverse=True)
+        group = group.ravel()
+        members = np.bincount(group)
+        centre = np.column_stack([np.bincount(group, points[node, k]) / members for k in range(3)])
+        r = (points[node] - centre[group]) / block
+        rows, cols, values = [np.arange(len(free))], [6 * group + axis], [np.ones(len(free))]
+        for turn in range(3):  # displacement of a turn about each axis: e x r
+            turned = np.cross(np.eye(3)[turn], r)
+            rows.append(np.arange(len(free)))
+            cols.append(6 * group + 3 + turn)
+            values.append(turned[np.arange(len(free)), axis])
+        Z = sp.csr_matrix((np.concatenate(values), (np.concatenate(rows), np.concatenate(cols))),
+                          shape=(len(free), 6 * len(members)))
+        coarse = (Z.T @ self.K @ Z).tocsc()
+        # blocks with too few nodes to turn, and parts that float, leave zero rows: hold them softly
+        coarse = coarse + sp.identity(coarse.shape[0], format="csc") * (1e-9 * coarse.diagonal().max())
+        self.Z, self.Zt, self.coarse = Z, Z.T.tocsr(), spla.splu(coarse)
+
+    def precondition(self, v):
+        return v / self.diagonal + self.Z @ self.coarse.solve(self.Zt @ v)
+
+    def solve(self, f, tolerance=1e-6, limit=6000):
+        b = f[self.free]
+        norm = np.linalg.norm(b)
+        if norm == 0:
+            return np.zeros_like(b)
+        x, info = spla.cg(self.K, b, rtol=tolerance, maxiter=limit,
+                          M=spla.LinearOperator(self.K.shape, self.precondition))
+        if info != 0 or not np.isfinite(x).all():
+            raise FemError("the solver did not converge; try another element size")
+        return x
+
+
 def solve(nodes, tets, surface, material, fixed, loads, gravity):
     """Displacements (N, 3), nodal stresses (N, 6) and bookkeeping."""
     count = len(nodes)
@@ -308,12 +384,8 @@ def solve(nodes, tets, surface, material, fixed, loads, gravity):
             raise FemError(f"the system is singular ({error}); is the part held well enough?")
     else:
         method = "conjugate gradient"
-        diagonal = Kff.diagonal()
-        solution, info = spla.cg(Kff, f[free], rtol=1e-8, maxiter=40000,
-                                 M=spla.LinearOperator(Kff.shape, lambda v: v / diagonal))
-        if info != 0:
-            raise FemError("the solver did not converge; use a coarser mesh")
-        u[free] = solution
+        spacing = (volume / len(tets)) ** (1.0 / 3.0)  # rough element size
+        u[free] = Solver(K, nodes, free, np.full(3, 6.0 * spacing)).solve(f, tolerance=1e-8, limit=20000)
     if not np.isfinite(u).all():
         raise FemError("the solution is not finite; is the part held well enough?")
     reaction = (K @ u - f)[held].reshape(-1, 3).sum(axis=0)

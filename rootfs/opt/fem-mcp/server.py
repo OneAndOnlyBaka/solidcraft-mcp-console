@@ -21,7 +21,10 @@ import os
 import sys
 
 SERVER_NAME = "fem"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.4.0"
+# The guide for people that ships with this server; also readable as an MCP resource.
+GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUIDE.md")
+GUIDE_URI = "guide://usage"
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MODEL_EXTENSIONS = (".step", ".stp", ".iges", ".igs", ".brep")
 
@@ -63,14 +66,16 @@ WARP_NOTES = [
     "and infill, and purely elastic. Warm plastic creeps and gives way, which this leaves out, so every stress "
     "here is an upper bound that real prints stay well below. Do not read the stresses as absolute values",
     "use it to compare: two variants with the same settings (orientation, material, chamber temperature, "
-    "rounded corners, a split part), or a new part against one you have printed. A part that printed fine "
-    "gives the level your printer and bed take; pass that as bed_adhesion_mpa and reference_layer_tension_mpa",
+    "rounded corners, a split part), or a new part against one you have printed (reference_held, "
+    "reference_lifted). Stresses peak at edges and grow with smaller cells, so compare only results with the "
+    "same cell_mm, bands and temperatures",
     "the part stays stuck to the bed until the end; lifting corners are not simulated. bed_pull_off_mpa says "
     "how hard the part tries. It rises with the height of solid material above an edge and with sharp "
     "corners, hardly with the span",
     "the temperature around the part is a guess: bed temperature at the bed, falling to the chamber "
     "temperature within a few millimetres (bed_reach_mm)",
-    "brim, mouse ears, draughts and a part fan are not in the model",
+    "supports are taken as rigid: undersides above open air are held in place until the part is taken off (supports "
+    "false: they hang free). The truth lies between the two; what the part pulls on the supports is not reported. Brim, mouse ears, draughts and a part fan are not in the model",
 ]
 NOTES = [
     "linear static analysis of a solid, uniform part: small displacements, no contact, no buckling, no fatigue or creep",
@@ -101,11 +106,11 @@ def checked_path(path, what):
     raise ToolError(f"{what}: {path} is outside the allowed folders ({', '.join(ALLOWED)})")
 
 
-def model_path(args):
+def model_path(args, extensions=MODEL_EXTENSIONS):
     path = checked_path(args.get("model"), "model")
     if not os.path.isfile(path):
         raise ToolError(f"model: {path} does not exist")
-    if not path.lower().endswith(MODEL_EXTENSIONS):
+    if not path.lower().endswith(extensions):
         raise ToolError("model: a solid is needed, not a mesh; export the part as STEP from the CAD app "
                         "(SolidCraft: file.export with a .step path)")
     return path
@@ -228,7 +233,7 @@ def analyze_part(args):
                 loads.append((tags, np.array([float(v) for v in force])))
                 loaded += tags
             lo, hi = fem.model_box()
-            nodes, tets, surface, size = fem.mesh(args.get("mesh_size_mm"), int(args.get("max_nodes") or 40000))
+            nodes, tets, surface, size = fem.mesh(path, args.get("mesh_size_mm"), int(args.get("max_nodes") or 40000))
         solution = fem.solve(nodes, tets, surface, material, fixed, loads, gravity)
     except fem.FemError as error:
         raise ToolError(str(error))
@@ -317,7 +322,7 @@ def simulate_warping(args):
     import numpy as np
     import fem
     import warp
-    path = model_path(args)
+    path = model_path(args, MODEL_EXTENSIONS + (".stl",))
     material = material_of(args)
     table = THERMAL.get(material["name"], {})
     given = args.get("material") if isinstance(args.get("material"), dict) else {}
@@ -340,6 +345,7 @@ def simulate_warping(args):
         raise ToolError("bands: between 2 and 40")
     if not (cte > 0 and reach > 0 and factor > 0):
         raise ToolError("cte_1e6_per_k, bed_reach_mm and strain_factor must be positive")
+    supports = bool(args.get("supports", True))
     build = direction(args.get("build_direction", "z"), "build_direction")
     d = np.array(build)
     stem = os.path.splitext(os.path.basename(path))[0]
@@ -354,71 +360,44 @@ def simulate_warping(args):
     def cooldown_of(h):
         return cte * 1e-6 * max(0.0, min(around(h), set_temp) - room) * factor
 
+    # everything that must be equal for two results to be comparable; cell_mm is added below
+    settings = {"material": material["name"], "youngs_modulus_mpa": round(material["E"], 1), "poisson": material["nu"],
+                "cte_1e6_per_k": cte, "set_temp_c": set_temp, "bed_temp_c": bed, "chamber_temp_c": chamber,
+                "room_temp_c": room, "bed_reach_mm": reach, "strain_factor": factor, "supports": supports, "bands": bands}
+    references = load_references(args, settings)
+    cell, follows = args.get("cell_mm"), False
+    if cell is None and references:
+        cell, follows = max(other["settings"]["cell_mm"] for _, other in references.values()), True
+
+    def run(size):
+        return warp.simulate(path, material, build, bands, shrink_of, cooldown_of, size,
+                             int(args.get("max_cells") or 60000), supports)
+
     try:
-        with fem.geometry(path):
-            lo, hi = fem.model_box()
-            nodes, tets, surface, size, flattened = warp.layered_mesh(
-                build, bands, args.get("mesh_size_mm"), int(args.get("max_nodes") or 8000))
-        result = warp.simulate(nodes, tets, surface, material, build, bands, shrink_of, cooldown_of)
+        try:
+            result = run(cell)
+        except warp.TooManyCells:
+            if not follows:
+                raise
+            result = run(None)  # the reference's cells are too fine for this part; it is redone with these
     except fem.FemError as error:
         raise ToolError(str(error))
-
-    bed_tris, bed_nodes = result["bed_tris"], result["bed_nodes"]
-    report = {
-        "model": path,
-        "material": {"name": material["name"], "youngs_modulus_mpa": round(material["E"], 1),
-                     "expansion_1e6_per_k": cte, "set_temp_c": set_temp,
-                     "strength_across_layers_mpa": round(material["strength_used"] * material["across_layers"], 1)},
-        "temperatures_c": {"bed": bed, "chamber": chamber, "room": room, "bed_reach_mm": reach},
-        "build_direction": build,
-        "size_mm": [round(float(v), 2) for v in (hi - lo)],
-        "height_mm": round(result["height"], 2),
-        "shrink_strain_percent": {
-            "lowest_band_while_printing": round(100 * shrink_of(float(result["band_height"][0])), 3),
-            "highest_band_while_printing": round(100 * shrink_of(float(result["band_height"][-1])), 3),
-            "total_down_to_room_temperature": round(100 * cte * 1e-6 * max(0.0, set_temp - room) * factor, 3),
-        },
-    }
+    nodes, u, bed_nodes = result["nodes"], result["u"], result["bed_nodes"]
 
     def at(point):
-        return [round(float(v), 1) for v in point]
+        return [round(float(v), 1) + 0.0 for v in point]
 
-    states = {}
-    for name in ("printed", "cooled"):
-        pull = warp.normal_stress(result[name]["stress"], d)
-        mean, where, contact = warp.pull_off(nodes, bed_tris, pull)
-        states[name] = (pull, mean, where)
-    contact_area = contact
-    pull_printed, mean_printed, where_printed = states["printed"]
-    report["on_the_bed"] = {
-        "contact_area_mm2": round(contact_area, 1),
-        "bed_pull_off_mpa": round(max(mean_printed, 0.0), 3),
-        "bed_pull_off_at": at(where_printed),
-        "bed_pull_off_after_cooling_mpa": round(max(states["cooled"][1], 0.0), 3),
-        "what": "tension between part and bed, mean over the most loaded 5 % of the contact area, at the end of "
-                "the print (bed still hot) and after everything cooled to room temperature",
-    }
-    above = result["h"] > max(0.15 * result["height"], 1e-6)
-    across = np.where(above, warp.normal_stress(result["cooled"]["stress"], d), -1e30)
-    worst = int(across.argmax())
-    # the single highest node sits in a corner and climbs with a finer mesh; the level that 1 % of the
-    # nodes exceed is steadier
-    high = float(np.percentile(across[above], 99)) if above.any() else 0.0
+    pull, pull_at, contact = warp.worst_pull(result, result["pull_printed"])
+    pull_cold, _, _ = warp.worst_pull(result, result["pull_cooled"])
     layer_strength = material["strength_used"] * material["across_layers"]
-    report["between_layers"] = {
-        "max_tension_mpa": round(max(high, 0.0), 2),
-        "at": at(nodes[worst]),
-        "times_strength_across_layers": round(max(high, 0.0) / layer_strength, 2),
-        "what": "tension across the layers that the most loaded 1 % of the part exceeds (above the lowest 15 % of "
-                "the height), and where the peak is, part cooled and still on the bed. An elastic upper bound: compare it between variants or with a part that printed "
-                "without splitting, not with the strength as such",
-    }
-
-    u = result["released"]["u"]
+    # above the lowest 15 %: the edge on the bed is reported on its own. The level the most loaded
+    # 1 % exceed, because the single highest cell sits in a corner and climbs as the cells get smaller
+    across = np.where(result["across_height"] > 0.15 * result["height"], result["across"], -np.inf)
+    worst = int(across.argmax())
+    tension = max(float(np.percentile(across[np.isfinite(across)], 99)), 0.0)
     flat, _ = warp.flatness(nodes, d, bed_nodes, u)
     # distortion: what is left of the movement once a uniform shrink and a rigid move are taken out
-    centre = nodes.mean(axis=0)
-    r = nodes - centre
+    r = nodes - nodes.mean(axis=0)
     design = np.zeros((3 * len(nodes), 7))
     for axis in range(3):
         design[axis::3, axis] = 1.0
@@ -430,90 +409,174 @@ def simulate_warping(args):
     distortion = (u.ravel() - design @ fit).reshape(-1, 3)
     amount = np.linalg.norm(distortion, axis=1)
     far = int(amount.argmax())
-    deformed = nodes + u
-    change = (deformed.max(axis=0) - deformed.min(axis=0)) - (nodes.max(axis=0) - nodes.min(axis=0))
-    report["off_the_bed"] = {
-        "underside_out_of_flat_mm": round(flat, 3),
-        "max_distortion_mm": round(float(amount[far]), 3),
-        "max_distortion_at": at(nodes[far]),
-        "size_change_mm": [round(float(v), 3) for v in change],
-        "mean_shrink_percent": round(-100 * float(fit[3]), 3),
-        "what": "the part taken off the bed at room temperature. underside_out_of_flat: how far the face that lay "
-                "on the bed is from a plane. max_distortion: largest deviation from a part that only shrank evenly",
+    change = np.ptp(nodes + u, axis=0) - np.ptp(nodes, axis=0)
+
+    settings["cell_mm"] = round(result["cell"], 2)
+    report = {
+        "model": path,
+        "settings": settings,
+        "build_direction": build,
+        "size_mm": [round(float(v), 2) for v in np.abs(result["size"])],
+        "height_mm": round(result["height"], 2),
+        "shrink_strain_percent": {
+            "lowest_band_while_printing": round(100 * shrink_of(float(result["band_height"][0])), 3),
+            "highest_band_while_printing": round(100 * shrink_of(float(result["band_height"][-1])), 3),
+            "total_down_to_room_temperature": round(100 * cte * 1e-6 * max(0.0, set_temp - room) * factor, 3),
+        },
+        "on_the_bed": {
+            "contact_area_mm2": round(contact, 1),
+            "bed_pull_off_mpa": round(max(pull, 0.0), 3),
+            "bed_pull_off_at": at(pull_at),
+            "bed_pull_off_after_cooling_mpa": round(max(pull_cold, 0.0), 3),
+            "what": "tension between part and bed, mean over the most loaded 5 % of the contact area, at the end of "
+                    "the print (bed still hot) and after everything cooled to room temperature",
+        },
+        "between_layers": {
+            "max_tension_mpa": round(tension, 2),
+            "at": at(result["across_at"][worst]),
+            "times_strength_across_layers": round(tension / layer_strength, 2),
+            "what": "tension across the layers that the most loaded 1 % of the part exceeds (above the lowest 15 % of "
+                    "the height), and where the peak is, part cooled and still on the bed",
+        },
+        "off_the_bed": {
+            "underside_out_of_flat_mm": round(flat, 3),
+            "max_distortion_mm": round(float(amount[far]), 3),
+            "max_distortion_at": at(nodes[far]),
+            "size_change_mm": [round(float(v), 3) for v in change],
+            "mean_shrink_percent": round(-100 * float(fit[3]), 3),
+            "what": "the part taken off the bed at room temperature. underside_out_of_flat: how far the face that lay "
+                    "on the bed is from a plane. max_distortion: largest deviation from a part that only shrank evenly",
+        },
     }
 
-    span = float(np.linalg.norm(hi - lo))
-    verdict = []
-    adhesion = args.get("bed_adhesion_mpa")
-    pull_value = report["on_the_bed"]["bed_pull_off_mpa"]
-    if adhesion is not None:
-        ratio = pull_value / float(adhesion) if float(adhesion) > 0 else float("inf")
-        report["on_the_bed"]["bed_adhesion_mpa"] = float(adhesion)
-        report["on_the_bed"]["share_of_adhesion_used"] = round(ratio, 2)
-        if ratio >= 1:
-            verdict.append(f"corners are likely to lift: the pull on the bed ({pull_value} MPa) exceeds the "
-                           f"level given as held ({adhesion} MPa)")
-        elif ratio >= 0.5:
-            verdict.append(f"little reserve against lifting: the pull on the bed is {round(100 * ratio)} % of the level given as held")
-        else:
-            verdict.append(f"the pull on the bed is {round(100 * ratio)} % of the level given as held")
-    else:
-        verdict.append(f"pull on the bed at the worst spot (elastic upper bound): {pull_value} MPa near "
-                       f"{at(where_printed)}; a number for comparing variants, or pass bed_adhesion_mpa (the "
-                       "value this tool gives for a part your bed held) to have it compared")
-    tension = report["between_layers"]["max_tension_mpa"]
-    reference = args.get("reference_layer_tension_mpa")
-    if reference is not None and float(reference) > 0:
-        share = tension / float(reference)
-        report["between_layers"]["times_reference"] = round(share, 2)
-        verdict.append(f"tension between layers is {round(share, 2)} times that of the reference part "
-                       f"near {report['between_layers']['at']}" + ("; more than the part known to hold" if share > 1 else ""))
-    else:
-        verdict.append(f"tension between layers (elastic upper bound): {tension} MPa near {report['between_layers']['at']}; "
-                       "a number for comparing variants")
-    if flat > 0.002 * span or flat > 0.5:
-        verdict.append(f"even if it stays stuck, the underside ends up {round(flat, 2)} mm out of flat")
-    else:
-        verdict.append(f"if it stays stuck to the end, the underside stays flat within {round(flat, 2)} mm")
+    verdict = warp_references(args, references, report, out_dir)
+    if not verdict:
+        verdict.append(f"numbers for comparing variants: pull on the bed {report['on_the_bed']['bed_pull_off_mpa']} MPa "
+                       f"near {at(pull_at)}, tension between layers {round(tension, 2)} MPa (elastic upper bounds). "
+                       "Pass reference_held (result.json of a part that printed well) to have them judged")
+    verdict.append(f"if it stays stuck to the end, the underside is flat within {round(flat, 2)} mm afterwards")
     report["verdict"] = verdict
-    report["mesh"] = {"size_mm": round(size, 3), "nodes": int(len(nodes)), "elements": int(len(tets)),
-                      "bands": int(result["bands"]), "band_height_mm": round(result["height"] / result["bands"], 2),
-                      "flattened_x": round(flattened, 1)}
-    if result["bands"] < bands:
-        report["mesh"]["note"] = (f"only {result['bands']} of {bands} bands hold elements; use a smaller mesh_size_mm "
-                                  "(and a higher max_nodes) to resolve the height")
+    report["grid"] = {"cell_mm": round(result["cell"], 2), "cell_height_mm": round(result["layer"], 2),
+                      "cells": result["count"], "bands": bands, "band_height_mm": round(result["height"] / bands, 2),
+                      "volume_cm3": round(result["volume"] / 1000.0, 2),
+                      "volume_in_cells_cm3": round(result["cell_volume"] / 1000.0, 2)}
+    if abs(result["cell_volume"] / result["volume"] - 1.0) > 0.05:
+        report["grid"]["warning"] = ("the cells hold a different volume than the part: walls much thinner than a cell are "
+                                     "lost, or bodies in the STL overlap; use a smaller cell_mm (and a higher max_cells)")
     report["notes"] = WARP_NOTES
 
     os.makedirs(out_dir, exist_ok=True)
     view = args.get("view", "iso")
     width = int(args.get("width_px") or 900)
+    bed_view = {(0, 1): "left", (0, -1): "right", (1, 1): "front", (1, -1): "back", (2, 1): "bottom", (2, -1): "top"}[
+        (int(np.argmax(np.abs(d))), 1 if d[int(np.argmax(np.abs(d)))] > 0 else -1)]
     try:
         top = float(amount[far]) or 1.0
-        png, exaggeration = fem.render(nodes, surface, distortion, amount, top, view, width)
-        top_pull = max(float(np.percentile(pull_printed[bed_nodes], 99)), 1e-6)
-        bottom_view = {"z": "bottom", "x": "left", "y": "front"}.get("xyz"[int(np.argmax(np.abs(d)))], "bottom")
-        png_bed, _ = fem.render(nodes, surface, np.zeros_like(u), np.maximum(pull_printed, 0.0), top_pull, bottom_view, width)
+        png, exaggeration = fem.render(nodes, result["surface"], distortion, amount, top, view, width)
+        top_pull = max(float(np.percentile(result["pull_printed"], 99)), 1e-6)
+        png_bed, _ = fem.render(nodes, result["surface"], np.zeros_like(u), np.maximum(result["pull_nodal"], 0.0),
+                                top_pull, bed_view, width)
     except fem.FemError as error:
         raise ToolError(str(error))
-    image = os.path.join(out_dir, f"warp_{view}.png")
-    with open(image, "wb") as fh:
-        fh.write(png)
-    image_bed = os.path.join(out_dir, "bed_pull.png")
-    with open(image_bed, "wb") as fh:
-        fh.write(png_bed)
-    vtk = os.path.join(out_dir, "result.vtk")
-    fem.write_vtk(vtk, nodes, tets, u, result["released"]["stress"])
+    files = {"warp": os.path.join(out_dir, f"warp_{view}.png"), "bed": os.path.join(out_dir, "bed_pull.png"),
+             "vtk": os.path.join(out_dir, "result.vtk")}
+    for key, data in (("warp", png), ("bed", png_bed)):
+        with open(files[key], "wb") as fh:
+            fh.write(data)
+    warp.write_vtk(files["vtk"], result, distortion)
     report["pictures"] = {
-        "warp": {"image": image, "view": view, "exaggerated_x": round(exaggeration, 1),
+        "warp": {"image": files["warp"], "view": view, "exaggerated_x": round(exaggeration, 1),
                  "colours": f"distortion off the bed, blue = 0 to red = {round(top, 3)} mm (bar on the left)"},
-        "bed_pull": {"image": image_bed, "view": bottom_view,
-                     "colours": f"tension across the layers at the end of the print, blue = 0 to red = "
+        "bed_pull": {"image": files["bed"], "view": bed_view,
+                     "colours": "pull on the bed at the end of the print, blue = 0 to red = "
                                 f"{round(top_pull, 3)} MPa and above; the side facing you lay on the bed"},
     }
-    report["result_file"] = vtk
+    report["result_file"] = files["vtk"]
     with open(os.path.join(out_dir, "result.json"), "w", encoding="utf-8") as fh:
         json.dump(report, fh, indent=1)
     return report, png
+
+
+def load_references(args, settings):
+    """The results given as references, refused before any computing if they cannot be compared."""
+    found = {}
+    for key in ("reference_held", "reference_lifted"):
+        if not args.get(key):
+            continue
+        path = checked_path(args[key], key)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                other = json.load(fh)
+            float(other["on_the_bed"]["bed_pull_off_mpa"])
+            float(other["between_layers"]["max_tension_mpa"])
+        except (OSError, ValueError, KeyError, TypeError):
+            raise ToolError(f"{key}: {path} is not a result.json of simulate_warping")
+        theirs = other.get("settings")
+        if not isinstance(theirs, dict) or not isinstance(theirs.get("cell_mm"), (int, float)):
+            raise ToolError(f"{key}: {path} comes from an older version of this tool whose numbers are not comparable; "
+                            "simulate that part again")
+        differ = [f"{k} {theirs.get(k)} there, {v} here" for k, v in settings.items() if theirs.get(k) != v]
+        if differ:
+            raise ToolError(f"{key}: that result was made with other settings ({', '.join(differ)}); "
+                            "stresses are only comparable with the same ones. Simulate both parts alike")
+        found[key] = (path, other)
+    return found
+
+
+def redo_reference(args, key, path, other, cell, out_dir):
+    """Simulate a reference part again with the cell size of the new part."""
+    why = f"{key}: that result has cells of {other['settings']['cell_mm']} mm, this part {cell} mm, and "
+    model = checked_path(other.get("model"), key)
+    if not os.path.isfile(model):
+        raise ToolError(why + f"{model} is gone, so it cannot be simulated again. Put the file back, or pass a "
+                              f"result made with cell_mm {cell}")
+    if os.path.getmtime(model) > os.path.getmtime(path):
+        raise ToolError(why + f"{model} was changed after that result. Simulate the part as it was printed with "
+                              f"cell_mm {cell} and pass that result")
+    again = {k: v for k, v in args.items() if k not in ("reference_held", "reference_lifted")}
+    again.update(model=model, build_direction=other["build_direction"], cell_mm=cell,
+                 output_dir=os.path.join(out_dir, key))
+    try:
+        return simulate_warping(again)[0]
+    except ToolError as error:
+        raise ToolError(why + f"simulating it again failed: {error}")
+
+
+def warp_references(args, references, report, out_dir):
+    """Compare with results of printed parts: one that held is a level that is proven, one that lifted a limit."""
+    verdict, used = [], {}
+    pull, tension = report["on_the_bed"]["bed_pull_off_mpa"], report["between_layers"]["max_tension_mpa"]
+    for key, (path, other) in references.items():
+        held = key == "reference_held"
+        cell, theirs = report["settings"]["cell_mm"], other["settings"]["cell_mm"]
+        if theirs != cell:
+            other = redo_reference(args, key, path, other, cell, out_dir)
+        other_pull = float(other["on_the_bed"]["bed_pull_off_mpa"])
+        other_tension = float(other["between_layers"]["max_tension_mpa"])
+        used[key] = {"model": other.get("model"), "bed_pull_off_mpa": other_pull, "max_layer_tension_mpa": other_tension,
+                     "pull_ratio": round(pull / other_pull, 2) if other_pull > 0 else None,
+                     "layer_tension_ratio": round(tension / other_tension, 2) if other_tension > 0 else None}
+        if theirs != cell:
+            used[key]["simulated_again"] = (f"with cells of {cell} mm instead of {theirs} mm, the size used for this part; "
+                                            f"result in {os.path.join(out_dir, key)}")
+        name = os.path.basename(str(other.get("model")))
+        # the ratio itself moves by up to a quarter with the cell size: no verdict on a narrow margin
+        close = "; about the same within the accuracy of this model"
+        pull_ratio, tension_ratio = used[key]["pull_ratio"] or 0.0, used[key]["layer_tension_ratio"] or 0.0
+        if held:
+            for what, ratio, proven in (("pull on the bed", pull_ratio, "within what your bed is known to take"),
+                                        ("tension between layers", tension_ratio, "within what is known to hold")):
+                verdict.append(f"{what}: {ratio} times that of {name}, which held" +
+                               (f"; {proven}" if ratio <= 0.8 else close + ", so likely fine but without reserve" if ratio < 1.25
+                                else "; more than proven so far, so it may fail or may hold"))
+        else:
+            verdict.append(f"pull on the bed: {pull_ratio} times that of {name}, which lifted" +
+                           ("; expect this part to lift as well" if pull_ratio >= 1.25 else
+                            close + ", so expect this part to lift as well" if pull_ratio > 0.8 else
+                            "; less than where lifting is known"))
+    if used:
+        report["references"] = used
+    return verdict
 
 
 FACE = ("A face is an id from list_faces, {\"point\": [x, y, z]} (a point on the face), {\"side\": \"-z\"} "
@@ -582,18 +645,18 @@ TOOLS = [
     },
     {
         "name": "simulate_warping",
-        "description": "Does this part warp when printed? Builds the part (STEP, oriented as printed) in height "
+        "description": "Does this part warp when printed? Builds the part (STL or STEP, oriented as printed) in height "
                        "bands that shrink as they cool, stuck to the bed, then cools it to room temperature and "
                        "takes it off. Reports how hard the part pulls on the bed at its worst spot (what makes "
                        "corners lift), the tension between layers (what makes them split), and how far the part "
                        "is from flat and from its shape once it is off the bed. A simplified elastic simulation: "
                        "its stresses are upper bounds, meant for comparing variants (orientation, material, "
-                       "chamber temperature, geometry) or a new part with one that is known to print. "
+                       "chamber temperature, geometry) or judging a new part by one you have printed (reference_held). "
                        "Returns a picture of the distorted part and saves one of the pull on the bed.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "model": {"type": "string", "description": "Path to a .step file in the workspace; the face on the bed must be flat."},
+                "model": {"type": "string", "description": "Path to an .stl or .step file in the workspace, in print orientation; the face on the bed must be flat. A detailed print-ready STL is fine, no simplified body is needed."},
                 "material": {"description": "A name from list_materials (default PLA) or an object as in analyze_part, "
                              "then with cte_1e6_per_k and set_temp_c as well.",
                              "type": ["string", "object"]},
@@ -603,11 +666,12 @@ TOOLS = [
                 "chamber_temp_c": {"type": "number", "description": "Air around the part while printing: about 30 for "
                                    "an open printer (default), 40 to 50 enclosed, 60 and more with a heated chamber."},
                 "room_temp_c": {"type": "number", "description": "Temperature the finished part cools to (default 22)."},
-                "bed_adhesion_mpa": {"type": "number", "description": "Level of bed_pull_off_mpa your bed holds: "
-                                     "take it from this tool's result for a part that printed without lifting "
-                                     "(same material and temperatures). The new part is compared with it."},
-                "reference_layer_tension_mpa": {"type": "number", "description": "between_layers.max_tension_mpa of a "
-                                                "part that printed without splitting, to compare with."},
+                "reference_held": {"type": "string", "description": "result.json of this tool for a part that you printed "
+                                   "and that neither lifted nor split. The new part is judged against it. Both need the "
+                                   "same material, temperatures and bands; leave cell_mm out and the cell size is "
+                                   "matched for you (if needed the reference is simulated again)."},
+                "reference_lifted": {"type": "string", "description": "result.json of this tool for a part that came off the "
+                                     "bed at its corners. Same conditions as reference_held."},
                 "cte_1e6_per_k": {"type": "number", "description": "Thermal expansion in 1e-6/K (default: typical for the material)."},
                 "set_temp_c": {"type": "number", "description": "Temperature below which shrinkage turns into stress "
                                "(default: the material's glass transition)."},
@@ -615,8 +679,11 @@ TOOLS = [
                 "bed_reach_mm": {"type": "number", "description": "Height over which the bed keeps the part warm (default 5)."},
                 "bands": {"type": "integer", "description": "Number of height bands (default 8). The result should not "
                           "change much with more bands; check that for anything that matters."},
-                "mesh_size_mm": {"type": "number", "description": "Largest element edge (default: about 1/18 of the part's diagonal)."},
-                "max_nodes": {"type": "integer", "description": "Upper limit for the mesh (default 8000, about a minute; time grows fast with it)."},
+                "supports": {"type": "boolean", "description": "Whether overhangs are printed on supports (default true)."},
+                "cell_mm": {"type": "number", "description": "Width of a cell (default: that of the reference, else as small as max_cells "
+                            "allows). Without a reference, set the same value for all parts you want to compare; "
+                            "below the wall thickness is best."},
+                "max_cells": {"type": "integer", "description": "Upper limit for the grid (default 60000, up to a few minutes)."},
                 "view": {"type": "string", "enum": ["iso", "front", "back", "left", "right", "top", "bottom"],
                          "description": "Direction of the picture (default iso)."},
                 "width_px": {"type": "integer", "description": "Picture width in pixels (default 900)."},
@@ -639,18 +706,30 @@ def handle(message):
         wanted = params.get("protocolVersion")
         return {
             "protocolVersion": wanted if wanted in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {}, "resources": {}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": "Stress check for one part: does it hold the load, how far does it bend. Export the "
                             "part as STEP from the CAD app, pick faces with list_faces, then analyze_part with "
                             "the held faces, the forces and the material. It models a solid, uniform part; read "
                             "the verdict and notes in the result before relying on a number. simulate_warping "
-                            "estimates whether the part warps or lifts off the bed when printed.",
+                            "estimates whether the part warps or lifts off the bed when printed. When the user asks "
+                            f"how to use this server, read the resource {GUIDE_URI}.",
         }
     if method == "ping":
         return {}
     if method == "tools/list":
         return {"tools": [{k: v for k, v in tool.items() if k != "run"} for tool in TOOLS]}
+    if method == "resources/list":
+        return {"resources": [{"uri": GUIDE_URI, "name": "guide", "title": f"Guide: {SERVER_NAME}", "mimeType": "text/markdown",
+                               "description": "How to use this server: what to ask for, examples, reading the "
+                                              "results, what to do about errors, limits."}]}
+    if method == "resources/templates/list":
+        return {"resourceTemplates": []}
+    if method == "resources/read":
+        if params.get("uri") != GUIDE_URI:
+            raise LookupError(f"unknown resource: {params.get('uri')}")
+        with open(GUIDE, encoding="utf-8") as fh:
+            return {"contents": [{"uri": GUIDE_URI, "mimeType": "text/markdown", "text": fh.read()}]}
     if method == "tools/call":
         tool = next((t for t in TOOLS if t["name"] == params.get("name")), None)
         if tool is None:

@@ -26,7 +26,10 @@ import tempfile
 import gcode
 import mesh
 
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.4.0"
+# The guide for people that ships with this server; also readable as an MCP resource.
+GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUIDE.md")
+GUIDE_URI = "guide://usage"
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
 # The slicers this server can drive. `vendor` is the preset folder used
@@ -1073,7 +1076,7 @@ def handle(message):
         wanted = params.get("protocolVersion")
         return {
             "protocolVersion": wanted if wanted in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {}, "resources": {}},
             "serverInfo": {"name": SLICER["name"], "version": SERVER_VERSION},
             "instructions": f"Checks that a 3D model prints by slicing it with {SLICER['title']} and "
                             f"its {SLICER['vendor']} printer presets. Typical flow: list_printers to find the printer preset, "
@@ -1081,7 +1084,8 @@ def handle(message):
                             "slice_model on an STL or 3MF file exported from the CAD app and read "
                             "`problems` in its result. analyze_gcode and render_gcode (top, front, side, 3D) "
                             "look closer at the sliced G-code. check_preset tells whether a preset file would "
-                            "be accepted by the slicer's import dialog.",
+                            "be accepted by the slicer's import dialog. When the user asks how to use this "
+                            f"server, read the resource {GUIDE_URI}.",
         }
     if method == "ping":
         return {}
@@ -1095,6 +1099,17 @@ def handle(message):
             entry["description"] = entry["description"].replace("{app}", SLICER["title"]).replace("{project}", project).replace("{slicer}", SLICER["name"]).replace("{placement}", placement)
             listed.append(entry)
         return {"tools": listed}
+    if method == "resources/list":
+        return {"resources": [{"uri": GUIDE_URI, "name": "guide", "title": f"Guide: {SLICER["name"]}", "mimeType": "text/markdown",
+                               "description": "How to use this server: what to ask for, examples, reading the "
+                                              "results, what to do about errors, limits."}]}
+    if method == "resources/templates/list":
+        return {"resourceTemplates": []}
+    if method == "resources/read":
+        if params.get("uri") != GUIDE_URI:
+            raise LookupError(f"unknown resource: {params.get('uri')}")
+        with open(GUIDE, encoding="utf-8") as fh:
+            return {"contents": [{"uri": GUIDE_URI, "mimeType": "text/markdown", "text": fh.read()}]}
     if method == "tools/call":
         tool = next((t for t in TOOLS if t["name"] == params.get("name")), None)
         if tool is None:

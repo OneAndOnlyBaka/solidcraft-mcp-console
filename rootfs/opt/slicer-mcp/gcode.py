@@ -437,8 +437,8 @@ def warping(meta, objects, first_layer, enclosed=None):
             advice.append("print enclosed and keep the chamber warm")
         advice.append("round sharp corners or turn the part so the long side is shorter on the bed")
         result["advice"] = advice
-    result["method"] = ("rule of thumb from shrinkage and span; for a closer look export the part as STEP and "
-                        "run simulate_warping of the fem server, if it is installed")
+    result["method"] = ("rule of thumb from shrinkage and span; for a closer look run "
+                        "simulate_warping of the fem server on the same STL, if it is installed")
     return result
 
 

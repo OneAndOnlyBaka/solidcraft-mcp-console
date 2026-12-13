@@ -73,7 +73,8 @@ The first build takes a few minutes. Then open:
 
 This needs at least one slicer in the image. They are off by default: set
 `INSTALL_CREALITY_PRINT=true` and/or `INSTALL_BAMBU_STUDIO=true` in `.env` and rebuild
-(`docker compose up -d --build`). Each adds its MCP server and a desktop menu entry.
+(`docker compose up -d --build`). Each adds its MCP server and a desktop menu entry. A step-by-step
+[guide](rootfs/opt/slicer-mcp/GUIDE.md) comes with it, see [Guides](#guides).
 
 Once a part exists, ask for the check and name your printer, e.g. *"export the part as STL and
 check that it prints on a K1C with a 0.4 nozzle in PETG"* or *"... on a Bambu Lab A1 in PLA"*.
@@ -154,7 +155,8 @@ The slicers' windows are also available on the desktop (right-click menu, "Creal
 ### Check that a part holds a load
 
 This needs the stress check in the image. It is off by default: set `INSTALL_FEM=true` in `.env`
-and rebuild. It adds the `fem` MCP server.
+and rebuild. It adds the `fem` MCP server. A step-by-step [guide](rootfs/opt/fem-mcp/GUIDE.md) comes
+with it, see [Guides](#guides).
 
 Ask for it with the load case, e.g. *"export the bracket as STEP and check whether it holds 40 N
 pulling sideways on the top edge when the base is screwed down, printed in PETG"*. The server has
@@ -189,11 +191,12 @@ Read the result as a design aid, not as a proof of strength:
 
 It is good at comparing two variants of a part and at showing where the weak spot is.
 
-`simulate_warping` takes a STEP file oriented as it is printed (flat face on the bed, or
-`build_direction`), a material and the bed and chamber temperature. The part is added in height
-bands (8 by default); each band shrinks while it cools from the temperature where the plastic
-stops flowing to the temperature around it, with the part stuck to the bed. Then everything cools
-to room temperature and the part is taken off. The result holds:
+`simulate_warping` takes an STL or STEP file oriented as it is printed (flat face on the bed, or
+`build_direction`), a material and the bed and chamber temperature. The print-ready STL of a detailed
+housing is fine; no simplified body is needed, because the part is cut into box-shaped cells. It is
+added in height bands (8 by default); each band shrinks while it cools from the temperature where
+the plastic stops flowing to the temperature around it, with the part stuck to the bed. Then
+everything cools to room temperature and the part is taken off. The result holds:
 
 - `on_the_bed.bed_pull_off_mpa`: the tension between part and bed at the worst spot, which is
   what makes corners lift, and where that spot is.
@@ -201,19 +204,37 @@ to room temperature and the part is taken off. The result holds:
 - `off_the_bed`: how far the underside is from flat, the largest distortion and the shrinkage.
 - two pictures in `<name>.warp/`: the distorted part, and the pull on the bed seen from below.
 
-It is an elastic model, checked against the textbook case of a two-layer strip (0.936 mm computed,
+It is an elastic model, checked against the textbook case of a two-layer strip (0.942 mm computed,
 0.9375 mm by formula). Warm plastic creeps and gives way, which the model leaves out, so its
-stresses are upper bounds far above what a real print sees: a PLA block that prints without trouble
-shows more than 20 MPa here. Use the numbers to compare, not as absolute values:
+stresses are upper bounds far above what a real print sees. Use the numbers to compare, not as
+absolute values, and only between runs with the same `cell_mm`, `bands` and temperatures:
 
-- two variants with the same settings: another orientation, material or chamber temperature,
-  rounded corners, a part split in two;
-- a new part against one you have printed: run the tool on a part that held, and pass its values
-  as `bed_adhesion_mpa` and `reference_layer_tension_mpa` for the new one.
+- two variants: another orientation, material or chamber temperature, rounded corners, a part
+  split in two;
+- a new part against one you have printed. Simulate the printed part with the same settings and
+  pass its `result.json` as `reference_held` (it neither lifted nor split) or `reference_lifted`
+  (its corners came off the bed). The verdict then says whether the new part asks more of your bed
+  than is proven. The cell size is matched automatically, if needed by simulating the printed part again;
+  results made with another material or other temperatures are refused.
 
-Lifting corners, brim, draughts and the part fan are not in the model, the part is solid instead
-of walls and infill, and the temperature around the part is a simple assumption (bed temperature
-at the bed, chamber temperature a few millimetres above). A test print stays the proof.
+Overhangs rest on rigid supports until the part is taken off (`supports: false` lets them hang).
+Lifting corners, brim, draughts and the part fan are not in the model, the part is solid instead of
+walls and infill, and the temperature around the part is a simple assumption (bed
+temperature at the bed, chamber temperature a few millimetres above). A test print stays the proof.
+
+### Guides
+
+Each MCP server written for this repository ships with a guide: what to ask for, examples, how to
+read the results, what to do about errors.
+
+| Server | Guide | In the web console |
+|---|---|---|
+| `crealityprint`, `bambustudio` | [rootfs/opt/slicer-mcp/GUIDE.md](rootfs/opt/slicer-mcp/GUIDE.md) | `mcp-guides/slicer.md` |
+| `fem` | [rootfs/opt/fem-mcp/GUIDE.md](rootfs/opt/fem-mcp/GUIDE.md) | `mcp-guides/fem.md` |
+
+The copies in the workspace are there for the servers that are built in and are refreshed on every
+start, so do not edit them. Claude can read the guides too (MCP resource `guide://usage`): just ask
+*"how do I use the fem server?"*.
 
 ## Configuration
 
@@ -283,7 +304,7 @@ designs it opens or saves and SolidCraft's recovery folder; change the `--allow-
 
 The slicer MCP server is three Python files using only the standard library. It reads models
 from and writes its output to `/config/workspace` only (its own `--allow-path`), opens no network
-connection and runs the slicer as the same unprivileged user. The stress-check server is two
+connection and runs the slicer as the same unprivileged user. The stress-check server is three
 Python files with the same restriction to `/config/workspace`; Gmsh, NumPy and SciPy come from
 Debian's signed repository.
 
@@ -301,11 +322,13 @@ solidcraft-mcp-console/
     ├── opt/slicer-mcp/                          # MCP server around the slicers' console mode
     │   ├── server.py                            #   tools, presets, running the slicer
     │   ├── mesh.py                              #   STL / 3MF reading, turning, cutting
-    │   └── gcode.py                             #   G-code analysis and pictures
+    │   ├── gcode.py                             #   G-code analysis and pictures
+    │   └── GUIDE.md                             #   how to use it
     ├── opt/fem-mcp/                             # MCP server for the stress check and the warping simulation
     │   ├── server.py                            #   tools, materials, report
     │   ├── fem.py                               #   meshing (Gmsh), solver (NumPy/SciPy), picture
-    │   └── warp.py                              #   warping: the print built up in shrinking bands
+    │   ├── warp.py                              #   warping: the print built up in shrinking bands
+    │   └── GUIDE.md                             #   how to use it
     ├── defaults/                              # autostart SolidCraft, right-click menu
     ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions
     └── custom-services.d/code-server            # runs code-server as a supervised service

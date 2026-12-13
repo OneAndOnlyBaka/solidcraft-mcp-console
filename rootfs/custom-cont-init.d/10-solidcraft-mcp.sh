@@ -97,6 +97,22 @@ for EXT in ${CODE_SERVER_EXTENSIONS}; do
 done
 
 chown -R abc:abc "${WORKSPACE_DIR}" "${CODE_SERVER_DATA}"
+
+# 3. Put the guides of this image's own MCP servers where the user sees them
+#    (refreshed on every start, only for the servers that are installed).
+#    Written as abc, since the workspace belongs to that user.
+put_guide() {
+  s6-setuidgid abc sh -c 'mkdir -p "$2" && cp --remove-destination "$1" "$2/$3"' \
+    sh "$1" "${WORKSPACE_DIR}/mcp-guides" "$2" ||
+    echo "[solidcraft-mcp-init] WARNING: could not write mcp-guides/$2"
+}
+if [ -n "$(ls -d /opt/crealityprint /opt/bambustudio 2>/dev/null)" ]; then
+  put_guide /opt/slicer-mcp/GUIDE.md slicer.md
+fi
+if [ -f /opt/.fem-installed ]; then
+  put_guide /opt/fem-mcp/GUIDE.md fem.md
+fi
+
 # mkdir -p above runs as root and creates the parents root-owned; SolidCraft
 # (running as abc) must be able to create ~/.local/share/solidcraft there for
 # its control port/token files, or the MCP server cannot find the app.
