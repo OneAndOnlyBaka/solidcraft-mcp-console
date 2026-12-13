@@ -3,7 +3,7 @@ services:
     build:
       context: .
       args:
-        SOLIDCRAFT_VERSION: "${SOLIDCRAFT_VERSION:-0.28.0}"
+        SOLIDCRAFT_VERSION: "${SOLIDCRAFT_VERSION:-0.62.0}"
         # Optional slicers, each with its own MCP server (about 0.5 GB each);
         # off unless set to "true" in .env.
         INSTALL_CREALITY_PRINT: "${INSTALL_CREALITY_PRINT:-false}"
@@ -15,7 +15,7 @@ services:
     shm_size: "1gb"
     security_opt:
       # The runtime's default seccomp profile is kept (tested with SolidCraft
-      # 0.28). If the desktop misbehaves, the Selkies base image suggests
+      # 0.62). If the desktop misbehaves, the Selkies base image suggests
       # adding:  - seccomp=unconfined
       # setuid binaries (sudo, su, ...) cannot raise privileges.
       - no-new-privileges:true

@@ -10,7 +10,7 @@ FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie
 
 # Pinned for reproducible builds; "latest" still works but may pull in a
 # release with breaking changes (0.55 changed how the MCP finds the app).
-ARG SOLIDCRAFT_VERSION=0.28.0
+ARG SOLIDCRAFT_VERSION=0.62.0
 ARG CLAUDE_CODE_VERSION=latest
 # code-server is pinned and checked against the SHA-256 digest GitHub records
 # for the release asset. To update: take version + digest from

@@ -193,7 +193,7 @@ Copy `.env.example` to `.env` to change any of these. All are optional.
 | `CONSOLE_PORT` | `8080` | Host port of the Claude Code web console. |
 | `PUID` / `PGID` | `1000` | User and group the apps run as inside the container. |
 | `TZ` | `Etc/UTC` | Timezone. |
-| `SOLIDCRAFT_VERSION` | `0.28.0` | SolidCraft release installed at build time (`latest` = newest; newer releases are untested here). The package is checked against the release's `SHA256SUMS.txt`. Rebuild after changing it. |
+| `SOLIDCRAFT_VERSION` | `0.62.0` | SolidCraft release installed at build time (`latest` = newest; newer releases are untested here). The package is checked against the release's `SHA256SUMS.txt`. Rebuild after changing it. |
 | `INSTALL_CREALITY_PRINT` | `false` | Build Creality Print and its MCP server into the image (about 0.5 GB). Rebuild after changing it. |
 | `INSTALL_FEM` | `false` | Build the stress check (Gmsh, NumPy, SciPy) and its MCP server into the image (about 0.3 GB). Rebuild after changing it. |
 | `INSTALL_BAMBU_STUDIO` | `false` | Build Bambu Studio and its MCP server into the image (about 0.5 GB). Rebuild after changing it. |
@@ -232,7 +232,7 @@ account, so the defaults are conservative:
   programs from raising privileges, so neither the console nor Claude Code can become root.
 - **Reduced capabilities.** `NET_RAW`, `MKNOD`, `AUDIT_WRITE`, `SYS_CHROOT` and `SETFCAP` are
   dropped, the default seccomp profile stays on and the process count is capped (`pids_limit`).
-- **Pinned, verified downloads.** SolidCraft (pinned to `0.28.0`, checked against the release's
+- **Pinned, verified downloads.** SolidCraft (pinned to `0.62.0`, checked against the release's
   `SHA256SUMS.txt`) and code-server (pinned, checked against the release asset's SHA-256) are
   installed from `.deb` files; no install script is piped into a shell. Creality Print and
   Bambu Studio are each one pinned AppImage, checked against the release asset's SHA-256. Node.js comes from the signed apt
