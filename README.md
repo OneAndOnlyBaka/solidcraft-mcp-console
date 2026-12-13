@@ -87,8 +87,9 @@ printers), with the same tools:
 | `list_presets` | Process (quality) or filament presets made for one printer. |
 | `get_preset` | The settings of a preset: layer height, walls, infill, supports, speeds, temperatures. |
 | `slice_model` | Slices one or several parts with a printer, process and filament preset and reports whether they print. |
+| `check_preset` | Tells whether the slicer's import dialog would take a preset file, and lets the slicer load it. |
 | `analyze_gcode` | Reads a sliced G-code file: where the parts and the prime tower sit, first layer, supports, layer times, warping estimate. |
-| `render_gcode` | Draws a layer, or the whole plate from above, as a PNG. |
+| `render_gcode` | Draws the sliced G-code as a PNG: a layer or the whole plate from above, or the print from the front, the side or in 3D. |
 
 `slice_model` takes:
 
@@ -128,8 +129,15 @@ Limits:
   so when it did. Fixed positions (`position`, `arrange: false`) work with Bambu Studio only.
 - Each server offers its own maker's printers.
 - The warping estimate is a rule of thumb (material shrinkage times the longest span of the first
-  layer, reduced for low parts and a brim), not a simulation. Layer times are derived from the
-  feed rates and scaled to the slicer's total.
+  layer, reduced for low parts and a brim), not a simulation; `simulate_warping` of the `fem`
+  server (below) looks closer. Layer times are derived from the feed rates and scaled to the
+  slicer's total.
+- `check_preset` applies the rules of the import code (File > Import > Import Configs, read from
+  the slicers' sources: a version number, the key that tells the kind of preset, a name that is
+  not a shipped preset's, a known parent, known setting names) and then slices a small cube with
+  the file. It does not click through the dialog, and it does not know the presets you saved in
+  your own slicer.
+- The front, side and 3D pictures draw the outlines of the layers, not solid surfaces.
 - The servers validate and slice. They do not send anything to a printer.
 
 To look at the results in the web console, click a file in the explorer: the
@@ -150,13 +158,14 @@ and rebuild. It adds the `fem` MCP server.
 
 Ask for it with the load case, e.g. *"export the bracket as STEP and check whether it holds 40 N
 pulling sideways on the top edge when the base is screwed down, printed in PETG"*. The server has
-three tools:
+four tools:
 
 | Tool | What it does |
 |---|---|
 | `list_materials` | Materials it knows, with typical stiffness and strength of printed parts. |
 | `list_faces` | The faces of a part: id, kind, area, centre, bounding box, normal. |
 | `analyze_part` | Holds some faces, puts forces on others and computes stress and displacement. |
+| `simulate_warping` | Builds the part in shrinking height bands on the bed and reports how hard it pulls on the bed, the tension between layers and how far it is from flat afterwards. |
 
 `analyze_part` takes a STEP file with one solid body, the faces that are held, forces in newtons
 on other faces and optionally the part's own weight. A face is picked by its id, by a point on it
@@ -180,6 +189,32 @@ Read the result as a design aid, not as a proof of strength:
 
 It is good at comparing two variants of a part and at showing where the weak spot is.
 
+`simulate_warping` takes a STEP file oriented as it is printed (flat face on the bed, or
+`build_direction`), a material and the bed and chamber temperature. The part is added in height
+bands (8 by default); each band shrinks while it cools from the temperature where the plastic
+stops flowing to the temperature around it, with the part stuck to the bed. Then everything cools
+to room temperature and the part is taken off. The result holds:
+
+- `on_the_bed.bed_pull_off_mpa`: the tension between part and bed at the worst spot, which is
+  what makes corners lift, and where that spot is.
+- `between_layers.max_tension_mpa`: the tension across the layers, which is what splits them.
+- `off_the_bed`: how far the underside is from flat, the largest distortion and the shrinkage.
+- two pictures in `<name>.warp/`: the distorted part, and the pull on the bed seen from below.
+
+It is an elastic model, checked against the textbook case of a two-layer strip (0.936 mm computed,
+0.9375 mm by formula). Warm plastic creeps and gives way, which the model leaves out, so its
+stresses are upper bounds far above what a real print sees: a PLA block that prints without trouble
+shows more than 20 MPa here. Use the numbers to compare, not as absolute values:
+
+- two variants with the same settings: another orientation, material or chamber temperature,
+  rounded corners, a part split in two;
+- a new part against one you have printed: run the tool on a part that held, and pass its values
+  as `bed_adhesion_mpa` and `reference_layer_tension_mpa` for the new one.
+
+Lifting corners, brim, draughts and the part fan are not in the model, the part is solid instead
+of walls and infill, and the temperature around the part is a simple assumption (bed temperature
+at the bed, chamber temperature a few millimetres above). A test print stays the proof.
+
 ## Configuration
 
 Copy `.env.example` to `.env` to change any of these. All are optional.
@@ -195,7 +230,7 @@ Copy `.env.example` to `.env` to change any of these. All are optional.
 | `TZ` | `Etc/UTC` | Timezone. |
 | `SOLIDCRAFT_VERSION` | `0.62.0` | SolidCraft release installed at build time (`latest` = newest; newer releases are untested here). The package is checked against the release's `SHA256SUMS.txt`. Rebuild after changing it. |
 | `INSTALL_CREALITY_PRINT` | `false` | Build Creality Print and its MCP server into the image (about 0.5 GB). Rebuild after changing it. |
-| `INSTALL_FEM` | `false` | Build the stress check (Gmsh, NumPy, SciPy) and its MCP server into the image (about 0.3 GB). Rebuild after changing it. |
+| `INSTALL_FEM` | `false` | Build the stress check and warping simulation (Gmsh, NumPy, SciPy) and its MCP server into the image (about 0.3 GB). Rebuild after changing it. |
 | `INSTALL_BAMBU_STUDIO` | `false` | Build Bambu Studio and its MCP server into the image (about 0.5 GB). Rebuild after changing it. |
 
 ### Your data
@@ -266,18 +301,21 @@ solidcraft-mcp-console/
     ├── opt/slicer-mcp/                          # MCP server around the slicers' console mode
     │   ├── server.py                            #   tools, presets, running the slicer
     │   ├── mesh.py                              #   STL / 3MF reading, turning, cutting
-    │   └── gcode.py                             #   G-code analysis and layer pictures
-    ├── opt/fem-mcp/                             # MCP server for the stress check
+    │   └── gcode.py                             #   G-code analysis and pictures
+    ├── opt/fem-mcp/                             # MCP server for the stress check and the warping simulation
     │   ├── server.py                            #   tools, materials, report
-    │   └── fem.py                               #   meshing (Gmsh), solver (NumPy/SciPy), picture
+    │   ├── fem.py                               #   meshing (Gmsh), solver (NumPy/SciPy), picture
+    │   └── warp.py                              #   warping: the print built up in shrinking bands
     ├── defaults/                              # autostart SolidCraft, right-click menu
     ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions
     └── custom-services.d/code-server            # runs code-server as a supervised service
 ```
 
-On start, SolidCraft launches in the Selkies desktop and writes its control port and token under
-`/config/.local/share/solidcraft`. Claude Code starts `solidcraft-cli mcp` from the workspace's
-`.mcp.json`; the CLI reads those files and bridges to the running app.
+On start, SolidCraft launches in the Selkies desktop. The image sets `SOLIDCRAFT_CONTROL_PORT=27878`,
+which makes the app open its control channel (off by default since SolidCraft 0.62) and write the
+port and a token under `/config/.local/share/solidcraft/control`. Claude Code starts
+`solidcraft-cli mcp` from the workspace's `.mcp.json`; the CLI reads those files and bridges to the
+running app. If the app is closed, the CLI works on a session of its own without a window.
 
 The slicer servers do not need the slicer's window. Both run the same file,
 `/opt/slicer-mcp/server.py`, with `--slicer crealityprint` or `--slicer bambustudio`. For each
@@ -289,7 +327,10 @@ and the plate check from the G-code.
 ## Troubleshooting
 
 - **Is the app up?** `docker exec solidcraft-mcp-console cat /config/.local/share/solidcraft/control/current.port`
-  prints the control port once SolidCraft is running.
+  prints the control port (27878) once SolidCraft is running.
+- **Claude's changes do not show up in the SolidCraft window.** The MCP server then runs without
+  the app. Check the line above; if the file is missing, the app is closed or was started without
+  `SOLIDCRAFT_CONTROL_PORT`. Start it again from the desktop's right-click menu.
 - **Claude does not see the MCP server.** Run `claude mcp list` in `/config/workspace`. "Pending
   approval" means you still have to approve it in Claude Code.
 - **An extension is missing (Claude Code, CAD Viewer, GCode Viewer, PDF viewer).** They are installed on first

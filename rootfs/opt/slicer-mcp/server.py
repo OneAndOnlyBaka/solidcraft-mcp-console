@@ -26,7 +26,7 @@ import tempfile
 import gcode
 import mesh
 
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.3.0"
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
 # The slicers this server can drive. `vendor` is the preset folder used
@@ -619,6 +619,173 @@ def slice_model(args):
 
 
 # --------------------------------------------------------------------------
+# Would the slicer's window import this preset file?
+# --------------------------------------------------------------------------
+# The key that tells the import dialog what kind of preset a file is.
+KIND_KEYS = {"printer_settings_id": "machine", "print_settings_id": "process", "filament_settings_id": "filament"}
+# Keys of the file format itself, not print settings.
+FILE_KEYS = {"name", "version", "type", "from", "inherits", "setting_id", "filament_id", "instantiation",
+             "is_custom_defined", "base_id", "user_id", "updated_time", "description", "url"}
+_known_keys = {}
+
+CUBE = [(0, 0, 0), (10, 0, 0), (10, 10, 0), (0, 10, 0), (0, 0, 10), (10, 0, 10), (10, 10, 10), (0, 10, 10)]
+CUBE_FACES = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4),
+              (1, 2, 6), (1, 6, 5), (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7)]
+
+
+def known_keys(kind):
+    """Every setting name used by a preset of this kind that the app ships (all makers)."""
+    if kind not in _known_keys:
+        keys = set()
+        root = os.path.dirname(PROFILE_DIR)
+        for vendor in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+            folder = os.path.join(root, vendor, kind)
+            if not os.path.isdir(folder):
+                continue
+            for entry in os.listdir(folder):
+                if entry.endswith(".json"):
+                    try:
+                        with open(os.path.join(folder, entry), encoding="utf-8") as fh:
+                            data = json.load(fh)
+                    except (OSError, ValueError):
+                        continue
+                    if isinstance(data, dict):
+                        keys.update(data)
+        _known_keys[kind] = keys
+    return _known_keys[kind]
+
+
+def check_preset(args):
+    path = checked_path(args.get("file"), "file")
+    report = {"slicer": SLICER["title"], "file": path}
+    blockers, warnings, notes = [], [], []
+    report["import"] = {"accepted": False, "blockers": blockers, "warnings": warnings, "notes": notes}
+    report["tested"] = ("The rules of the slicer's import code (File > Import > Import Configs, read from its source) "
+                        "applied to the file, and a real load of the file by the slicer's console mode. The dialog "
+                        "itself is not operated; presets already saved in your own slicer are not known here.")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except OSError as error:
+        raise ToolError(f"file: cannot read {path}: {error}")
+    except ValueError as error:
+        blockers.append(f"not valid JSON: {error}")
+        return report
+    if not isinstance(data, dict):
+        blockers.append("the file is JSON but not an object of settings")
+        return report
+
+    name = data.get("name")
+    kinds = [kind for key, kind in KIND_KEYS.items() if key in data]
+    kind = kinds[0] if kinds else None
+    report["name"], report["kind"] = name, kind
+    if not isinstance(name, str) or not name:
+        blockers.append("`name` is missing; the preset would have no name")
+    version = data.get("version")
+    if not (isinstance(version, str) and re.fullmatch(r"\d+(\.\d+){2,3}(-[0-9A-Za-z.]+)?", version.strip())):
+        blockers.append(f"`version` is {version!r}; the import needs a version number such as \"1.9.0.21\" "
+                        "and rejects the file without a message otherwise")
+    if not kind:
+        blockers.append("none of printer_settings_id / print_settings_id / filament_settings_id is set; the import "
+                        "cannot tell what kind of preset this is (\"Preset type is unknown, not loading\")")
+        guess = data.get("type") if data.get("type") in KINDS else None
+        if guess:
+            key = next(k for k, v in KIND_KEYS.items() if v == guess)
+            notes.append(f"`type` says {guess}: add \"{key}\": \"{name}\"" + (" (as a list for a filament)" if guess == "filament" else ""))
+        kind = guess
+    else:
+        if len(kinds) > 1:
+            warnings.append(f"the file has the id keys of several kinds ({', '.join(kinds)}); it is imported as {kind}")
+        if data.get("type") in KINDS and data["type"] != kind:
+            warnings.append(f"`type` says {data['type']} but the id key makes the import treat it as {kind}")
+        key = next(k for k, v in KIND_KEYS.items() if v == kind)
+        if isinstance(name, str) and first(data[key]) != name:
+            warnings.append(f"`{key}` is {first(data[key])!r} but `name` is {name!r}; they normally match")
+    if not kind:
+        return report
+
+    table = presets(kind)
+    if name in table:
+        blockers.append(f"{name!r} is the name of a preset {SLICER['title']} ships; the import refuses to replace "
+                        "those. Give the preset its own name")
+    parent = data.get("inherits") or ""
+    if parent and parent not in table:
+        text = f"`inherits` names {parent!r}, which {SLICER['title']} does not ship.{suggest(parent, list(table))}"
+        if SLICER["name"] == "bambustudio":
+            blockers.append(text + " The import skips a preset whose parent it cannot find (unless you saved that parent yourself)")
+        else:
+            warnings.append(text + " The import then fills every value the file does not set from the built-in "
+                                   "defaults, not from a printer's preset")
+    elif not parent:
+        notes.append("no `inherits`: values the file does not set come from the slicer's built-in defaults")
+    unknown = sorted(k for k in data if k not in FILE_KEYS and k not in known_keys(kind))
+    if unknown:
+        elsewhere = {k: [o for o in KINDS if o != kind and k in known_keys(o)] for k in unknown}
+        wrong = [f"{k} ({'/'.join(v)} setting)" for k, v in elsewhere.items() if v]
+        other = [k for k, v in elsewhere.items() if not v]
+        if wrong:
+            warnings.append(f"settings that belong to another kind of preset and are dropped: {', '.join(wrong)}")
+        if other:
+            warnings.append("settings no shipped preset uses; the import drops names it does not know, so check "
+                            f"the spelling: {', '.join(other)}")
+    if kind == "filament" and SLICER["name"] == "crealityprint" and isinstance(name, str) \
+            and "@" in name and "@Creality" not in name:
+        notes.append(f"Creality Print can rename an imported filament so the part after @ starts with \"Creality\" "
+                     f"({name.replace('@', '@Creality ')!r})")
+    if kind in ("process", "filament"):
+        listed = data.get("compatible_printers")
+        if isinstance(listed, list) and listed:
+            missing = [p for p in listed if p not in presets("machine")]
+            if missing:
+                warnings.append(f"compatible_printers names printers {SLICER['title']} does not ship: "
+                                f"{', '.join(missing)}; the preset is only offered with those selected")
+    notes.append("if you already saved a preset of this name yourself, the dialog asks before replacing it")
+    report["import"]["accepted"] = not blockers
+
+    # the real thing: let the slicer load the file and slice a small cube
+    printer = path if kind == "machine" else args.get("printer")
+    if not printer:
+        candidates = data.get("compatible_printers") or (resolve(kind, parent).get("compatible_printers") if parent in table else None) or []
+        printer = next((p for p in candidates if p in selectable("machine")), None)
+    if not printer:
+        report["load_test"] = {"ran": False, "reason": "pass `printer` (a printer preset) to load the file in a real slicing run"}
+        report["summary"] = ("the import would not take this file as it is" if blockers else
+                             "passes the import rules; not loaded by the slicer, pass `printer` for that")
+        return report
+    work = tempfile.mkdtemp(prefix=".check-preset-", dir=ALLOWED[0])
+    try:
+        cube = os.path.join(work, "cube.stl")
+        mesh.write_stl(cube, [tuple(CUBE[i] for i in face) for face in CUBE_FACES])
+        call = {"model": cube, "printer": printer, "output_dir": os.path.join(work, "out"), "timeout_s": 240}
+        if kind != "machine":
+            call[kind] = path
+        if kind == "filament" and SLICER["name"] == "bambustudio":
+            # the default plate (Cool Plate) refuses most filaments but PLA; that is not about the file
+            call["overrides"] = {"curr_bed_type": "Textured PEI Plate"}
+        try:
+            sliced = slice_model(call)
+            test = {"ran": True, "ok": bool(sliced.get("ok")), "printer": sliced.get("printer", printer),
+                    "process": sliced.get("process"), "filaments": sliced.get("filaments")}
+            for key in ("reason", "errors", "warnings", "hint"):
+                if sliced.get(key):
+                    test[key] = sliced[key]
+            if sliced.get("ok"):
+                test["what"] = "the slicer loaded the file and sliced a 10 mm cube with it"
+        except ToolError as error:
+            test = {"ran": True, "ok": False, "reason": str(error)}
+        report["load_test"] = test
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if not blockers and test.get("ok"):
+        report["summary"] = "the import should take this file" + (", but read the warnings" if warnings else "")
+    elif not blockers:
+        report["summary"] = "the import should take this file, but slicing with it fails: the values need fixing"
+    else:
+        report["summary"] = "the import would not take this file as it is"
+    return report
+
+
+# --------------------------------------------------------------------------
 # G-code tools
 # --------------------------------------------------------------------------
 def gcode_path(args):
@@ -637,14 +804,20 @@ def analyze_gcode(args):
 
 def render_gcode(args):
     path = gcode_path(args)
-    layer = args.get("layer", 1)
+    view = args.get("view") or "top"
+    layer = args.get("layer", 1 if view == "top" else 0)
     layer = 0 if layer in ("all", 0) else int(layer)
     try:
         fit = args.get("fit")
-        png, info = gcode.render(path, layer, int(args.get("width_px") or 900), bool(layer) if fit is None else bool(fit))
+        if fit is None:
+            fit = bool(layer) or view != "top"
+        png, info = gcode.render(path, layer, int(args.get("width_px") or 900), bool(fit), view)
     except ValueError as error:
         raise ToolError(str(error))
-    target = f"{os.path.splitext(path)[0]}.{'all' if not layer else 'layer%d' % layer}.png"
+    name = "all" if not layer else "layer%d" % layer
+    if view != "top":
+        name += "." + view
+    target = f"{os.path.splitext(path)[0]}.{name}.png"
     with open(checked_path(target, "image"), "wb") as fh:
         fh.write(png)
     info["image"] = target
@@ -824,6 +997,26 @@ TOOLS = [
         "run": slice_model,
     },
     {
+        "name": "check_preset",
+        "description": "Would {app}'s window take this preset file? Checks a printer, process or filament preset "
+                       "(.json, written by hand or exported) against the rules of the slicer's import dialog "
+                       "(File > Import > Import Configs): version number, the key that tells the kind of preset, "
+                       "a name that does not collide with a shipped preset, a parent (`inherits`) the slicer knows, "
+                       "setting names the slicer knows. Then lets the slicer really load the file by slicing a "
+                       "small cube with it. Returns blockers (the import would refuse or skip the file), warnings "
+                       "(imported, but not as meant) and the result of the load test.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "file": {"type": "string", "description": "Path to the preset .json file in the workspace."},
+                "printer": {"type": "string", "description": "Printer preset for the load test of a process or filament "
+                            "file. Default: the first printer the file (or its parent) lists as compatible."},
+            },
+            "required": ["file"],
+        },
+        "run": check_preset,
+    },
+    {
         "name": "analyze_gcode",
         "description": "What the slicer's preview would show, read from a sliced .gcode file: position and size of "
                        "every object and of the prime tower (with clearance and collision check), whether everything "
@@ -843,16 +1036,24 @@ TOOLS = [
     },
     {
         "name": "render_gcode",
-        "description": "Picture of a sliced .gcode file from above: one layer drawn with its extrusion lines coloured "
-                       "by feature type on the bed outline, or all layers at once (outer walls, supports, brim, "
-                       "prime tower) to see the plate layout. Returns the PNG and saves it next to the G-code.",
+        "description": "Picture of a sliced .gcode file, like the slicer's preview. View \"top\": one layer from "
+                       "above with its extrusion lines coloured by feature type on the bed outline, or all layers at "
+                       "once (outer walls, supports, brim, prime tower) to see the plate layout. Views \"front\", "
+                       "\"side\" and \"iso\" (3D) show the print as built: the outlines of every layer up to `layer` "
+                       "and every line of that layer, which shows overhangs, where supports stand, the height of "
+                       "the prime tower and what a height cut leaves. Returns the PNG and saves it next to the G-code.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "gcode": {"type": "string", "description": "Path to a .gcode file in the workspace."},
-                "layer": {"type": ["integer", "string"], "description": "Layer number, 1 = first layer (default), or \"all\"."},
-                "fit": {"type": "boolean", "description": "true: zoom to what is printed (default for a single layer). "
-                        "false: show the whole bed (default for \"all\")."},
+                "view": {"type": "string", "enum": ["top", "front", "side", "iso"],
+                         "description": "top (default): from above. front: looking along +Y, picture is X by Z. "
+                                        "side: looking along -X, picture is Y by Z. iso: 3D view from the front left."},
+                "layer": {"type": ["integer", "string"], "description": "Layer number (1 = first layer) or \"all\". "
+                          "Default: 1 for the top view, \"all\" for the others. In the other views the print is "
+                          "shown up to this layer."},
+                "fit": {"type": "boolean", "description": "true: zoom to what is printed (default, except for top "
+                        "view with \"all\"). false: show the whole bed."},
                 "width_px": {"type": "integer", "description": "Image width in pixels (default 900)."},
             },
             "required": ["gcode"],
@@ -878,8 +1079,9 @@ def handle(message):
                             f"its {SLICER['vendor']} printer presets. Typical flow: list_printers to find the printer preset, "
                             "optionally list_presets / get_preset to choose process and filament, then "
                             "slice_model on an STL or 3MF file exported from the CAD app and read "
-                            "`problems` in its result. analyze_gcode and render_gcode look closer at the "
-                            "sliced G-code.",
+                            "`problems` in its result. analyze_gcode and render_gcode (top, front, side, 3D) "
+                            "look closer at the sliced G-code. check_preset tells whether a preset file would "
+                            "be accepted by the slicer's import dialog.",
         }
     if method == "ping":
         return {}

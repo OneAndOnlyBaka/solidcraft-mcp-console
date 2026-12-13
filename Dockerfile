@@ -9,7 +9,7 @@
 FROM ghcr.io/linuxserver/baseimage-selkies:debiantrixie
 
 # Pinned for reproducible builds; "latest" still works but may pull in a
-# release with breaking changes (0.55 changed how the MCP finds the app).
+# release with breaking changes (0.55 changed how the MCP finds the app, 0.62 made the control channel opt-in).
 ARG SOLIDCRAFT_VERSION=0.62.0
 ARG CLAUDE_CODE_VERSION=latest
 # code-server is pinned and checked against the SHA-256 digest GitHub records
@@ -37,9 +37,12 @@ ARG BAMBU_STUDIO_SHA256=7a94fed5e851157dd6ec18877a7657dd6d6407284c592736d3144555
 # default. "true" adds Gmsh, NumPy and SciPy from Debian (about 0.3 GB).
 ARG INSTALL_FEM=false
 
+# Since 0.62 the app only opens its control channel when asked to. Without
+# it `solidcraft-cli mcp` silently runs headless and the window stays empty.
 ENV TITLE=SolidCraft \
     NO_GAMEPAD=true \
-    PIXELFLUX_WAYLAND=true
+    PIXELFLUX_WAYLAND=true \
+    SOLIDCRAFT_CONTROL_PORT=27878
 
 # ---------------------------------------------------------------------------
 # SolidCraft desktop app + solidcraft-cli (headless runner and MCP server),

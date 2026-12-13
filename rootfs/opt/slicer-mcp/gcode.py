@@ -437,6 +437,8 @@ def warping(meta, objects, first_layer, enclosed=None):
             advice.append("print enclosed and keep the chamber warm")
         advice.append("round sharp corners or turn the part so the long side is shorter on the bed")
         result["advice"] = advice
+    result["method"] = ("rule of thumb from shrinkage and span; for a closer look export the part as STEP and "
+                        "run simulate_warping of the fem server, if it is installed")
     return result
 
 
@@ -454,48 +456,77 @@ def _png(width, height, pixels):
             + chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b""))
 
 
-def render(path, layer=1, width=900, fit=False):
-    """Top view of one layer (or of all layers with layer=0) as PNG bytes."""
+OUTLINE = ("outer wall", "prime tower", "wipe tower", "support", "support interface", "brim", "skirt")
+# picture coordinates (right, up) of a point on the bed, per view
+PROJECTIONS = {
+    "top": lambda x, y, z: (x, y),
+    "front": lambda x, y, z: (x, z),
+    "side": lambda x, y, z: (y, z),
+    "iso": lambda x, y, z: ((x - y) * 0.7071, (x + y) * 0.4082 + z * 0.8165),
+}
+
+
+def render(path, layer=1, width=900, fit=False, view="top"):
+    """Picture of sliced G-code as PNG bytes.
+
+    view "top": one layer from above, or with layer=0 the outlines of all
+    layers. Views "front", "side" and "iso" show the print as built up to
+    `layer` (all of it with layer=0): outlines of every layer below, and
+    every line of the topmost one, like the layer slider of a slicer preview.
+    """
+    if view not in PROJECTIONS:
+        raise ValueError(f"view is one of {', '.join(PROJECTIONS)}")
+    project = PROJECTIONS[view]
+    flat = view == "top"
     meta = metadata(path)
     moves = []
     seen = set()
 
     def on_move(state, x0, y0, x1, y1, length, extruding):
-        if state["layer"] > 0:
-            seen.add(state["layer"])
-        if not extruding or state["layer"] == 0:
-            return
-        if layer and state["layer"] != layer:
+        number = state["layer"]
+        if number > 0:
+            seen.add(number)
+        if not extruding or number == 0:
             return
         feature = state["feature"]
-        if not layer and feature not in ("outer wall", "prime tower", "wipe tower", "support", "brim", "skirt"):
-            return
-        moves.append((x0, y0, x1, y1, feature, state["width"]))
+        if flat:
+            if layer and number != layer:
+                return
+            if not layer and feature not in OUTLINE:
+                return
+        else:
+            if layer and number > layer:
+                return
+            if number != layer and feature not in OUTLINE:
+                return
+        z = state["z"]
+        moves.append((*project(x0, y0, z), *project(x1, y1, z), feature, state["width"]))
 
     walk(path, on_move)
     if not seen:
         raise ValueError("no layers found: this does not look like G-code from Creality Print or Bambu Studio")
     if layer and layer not in seen:
         raise ValueError(f"layer {layer} does not exist; the file has layers 1 to {max(seen)}")
+    if not moves:
+        raise ValueError("nothing is printed on that layer")
 
     bed = bed_area(meta)
-    if bed and not (fit and moves):
-        x_lo, y_lo, x_hi, y_hi = bed
-        for x0, y0, x1, y1, _, _ in moves:  # show what lies off the bed, too
-            x_lo, y_lo = min(x_lo, x0 - 2, x1 - 2), min(y_lo, y0 - 2, y1 - 2)
-            x_hi, y_hi = max(x_hi, x0 + 2, x1 + 2), max(y_hi, y0 + 2, y1 + 2)
-    else:
-        box = Box()
-        for x0, y0, x1, y1, _, _ in moves:
-            box.add(x0, y0, x1, y1)
-        if not box:
-            raise ValueError("nothing is printed on that layer")
-        pad = max(5.0, 0.05 * max(box.hi[0] - box.lo[0], box.hi[1] - box.lo[1]))
-        x_lo, y_lo, x_hi, y_hi = box.lo[0] - pad, box.lo[1] - pad, box.hi[0] + pad, box.hi[1] + pad
+    box = Box()
+    for x0, y0, x1, y1, _, _ in moves:
+        box.add(x0, y0, x1, y1)
+    if bed and not fit:  # the whole bed, and whatever lies off it
+        for cx, cy in ((bed[0], bed[1]), (bed[2], bed[1]), (bed[2], bed[3]), (bed[0], bed[3])):
+            px, py = project(cx, cy, 0.0)
+            box.add(px, py, px, py)
+    pad = 2.0 if (bed and not fit) else max(5.0, 0.05 * max(box.hi[0] - box.lo[0], box.hi[1] - box.lo[1]))
+    x_lo, y_lo, x_hi, y_hi = box.lo[0] - pad, box.lo[1] - pad, box.hi[0] + pad, box.hi[1] + pad
     margin = 12
     width = max(200, min(int(width), 2400))
     scale = (width - 2 * margin) / max(x_hi - x_lo, 1e-6)
     height = int((y_hi - y_lo) * scale) + 2 * margin
+    if height > 3000:  # a tall, narrow print seen from the side
+        scale *= 3000.0 / height
+        height = int((y_hi - y_lo) * scale) + 2 * margin
     pixels = bytearray(b"\x1c\x1e\x22" * (width * height))
 
     def put(px, py, colour):
@@ -508,6 +539,8 @@ def render(path, layer=1, width=900, fit=False):
         ay = height - margin - int(round((y0 - y_lo) * scale))
         bx = int(round((x1 - x_lo) * scale)) + margin
         by = height - margin - int(round((y1 - y_lo) * scale))
+        if max(abs(ax), abs(ay), abs(bx), abs(by)) > 20000:
+            return
         dx, dy = abs(bx - ax), -abs(by - ay)
         sx, sy = (1 if ax < bx else -1), (1 if ay < by else -1)
         error = dx + dy
@@ -526,36 +559,52 @@ def render(path, layer=1, width=900, fit=False):
                 error += dx
                 ay += sy
 
+    def bed_line(xa, ya, xb, yb, colour):
+        line(*project(xa, ya, 0.0), *project(xb, yb, 0.0), colour)
+
+    step = None
     if bed:
-        grid = (44, 47, 54)
-        step = 50 if (x_hi - x_lo) > 120 else 10
-        position = math.ceil(bed[0] / step) * step
-        while position < bed[2]:
-            line(position, bed[1], position, bed[3], grid)
-            position += step
-        position = math.ceil(bed[1] / step) * step
-        while position < bed[3]:
-            line(bed[0], position, bed[2], position, grid)
-            position += step
+        step = 50 if (bed[2] - bed[0]) > 120 else 10
+        if view in ("top", "iso"):
+            grid = (44, 47, 54)
+            position = math.ceil(bed[0] / step) * step
+            while position < bed[2]:
+                bed_line(position, bed[1], position, bed[3], grid)
+                position += step
+            position = math.ceil(bed[1] / step) * step
+            while position < bed[3]:
+                bed_line(bed[0], position, bed[2], position, grid)
+                position += step
         edge = (150, 155, 165)
         for a, b in (((bed[0], bed[1]), (bed[2], bed[1])), ((bed[2], bed[1]), (bed[2], bed[3])),
                      ((bed[2], bed[3]), (bed[0], bed[3])), ((bed[0], bed[3]), (bed[0], bed[1]))):
-            line(a[0], a[1], b[0], b[1], edge)
+            bed_line(a[0], a[1], b[0], b[1], edge)
 
     used = {}
     for x0, y0, x1, y1, feature, line_width in moves:
         colour = COLOURS.get(feature, OTHER_COLOUR)
         used[feature] = "#%02x%02x%02x" % colour
-        thick = max(1, min(6, int(line_width * scale * 0.8))) if layer else 1
+        thick = max(1, min(6, int(line_width * scale * 0.8))) if (flat and layer) else 1
         line(x0, y0, x1, y1, colour, thick)
 
+    notes = {
+        "top": "from above, bed origin bottom left; the light outline is the bed",
+        "front": "from the front: X to the right, Z up; the light line is the bed",
+        "side": "from the right side: Y to the right, Z up; the light line is the bed",
+        "iso": "3D view from the front left corner, above; X runs to the lower right, Y to the upper right, Z up",
+    }
+    shown = "that layer only" if (flat and layer) else "outlines of all layers" if flat else (
+        "outlines (outer walls, supports, brim/skirt, prime tower)" + (
+            f" up to layer {layer}, and every line of layer {layer}" if layer else " of all layers"))
     info = {
+        "view": view,
         "layer": layer or "all",
         "layers_in_file": max(seen),
-        "view_mm": {"min": [round(x_lo, 1), round(y_lo, 1)], "max": [round(x_hi, 1), round(y_hi, 1)]},
-        "grid_mm": (50 if (x_hi - x_lo) > 120 else 10) if bed else None,
+        "shown": shown,
+        "grid_mm": step if view in ("top", "iso") else None,
         "colours": used,
-        "note": "top view, bed origin bottom left; the light outline is the bed"
-                + ("" if layer else "; all layers: outer walls, supports, brim/skirt and prime tower only"),
+        "note": notes[view],
     }
+    if flat:
+        info["view_mm"] = {"min": [round(x_lo, 1), round(y_lo, 1)], "max": [round(x_hi, 1), round(y_hi, 1)]}
     return _png(width, height, pixels), info
