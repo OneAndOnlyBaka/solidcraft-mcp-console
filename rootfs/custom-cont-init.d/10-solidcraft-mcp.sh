@@ -98,7 +98,24 @@ done
 
 chown -R abc:abc "${WORKSPACE_DIR}" "${CODE_SERVER_DATA}"
 
-# 3. Put the guides of this image's own MCP servers where the user sees them
+# 3. Rootless Podman/Docker: the host user who started the container is uid 0
+#    in here, and abc's files belong to a sub-uid that user cannot write to.
+#    Give them access to the workspace (and only that; the Claude login lies
+#    next to it), including files created later. abc stays the owner. With a
+#    rootful engine uid 0 is the host's root, so there is nothing to do.
+#    Done as abc, who owns the files: no root rights on paths abc controls.
+HOST_UID="$(awk '$1 == 0 { print $2; exit }' /proc/self/uid_map)"
+if [ "${HOST_UID:-0}" != "0" ]; then
+  ABC_UID="$(id -u abc)"
+  if s6-setuidgid abc setfacl -R -P \
+      -m "u:0:rwX,u:${ABC_UID}:rwX,d:u:0:rwX,d:u:${ABC_UID}:rwX" "${WORKSPACE_DIR}"; then
+    echo "[solidcraft-mcp-init] the host user can write to the workspace"
+  else
+    echo "[solidcraft-mcp-init] WARNING: could not give the host user access to all of the workspace"
+  fi
+fi
+
+# 4. Put the guides of this image's own MCP servers where the user sees them
 #    (refreshed on every start, only for the servers that are installed).
 #    Written as abc, since the workspace belongs to that user.
 put_guide() {

@@ -261,8 +261,18 @@ Everything persistent lives in `solidcraft-config/` next to the compose file, bi
 (`solidcraft-config/workspace/`). It survives `compose down` and rebuilds, and it is excluded from
 git and from the image build. Back it up like any other project folder.
 
-With rootless Podman the files in it belong to a sub-UID of your user. Use `podman unshare` to
-reach them from the host, e.g. `podman unshare ls solidcraft-config/workspace`.
+With rootless Podman the files in it belong to a sub-UID of your user, not to you. So that you can
+still put files into `solidcraft-config/workspace/` and change those in it, the container gives you
+write access to that folder on every start (an ACL; the rest of `solidcraft-config/`, with the
+Claude login, stays read-only or closed for you). Two things to know:
+
+- Copy files into it (`cp`), do not move them (`mv`): a moved file keeps its old permissions and
+  SELinux label, and the container may not be able to read it until the next start.
+- A program that sets the permissions of a new file itself (`cp` does) can leave it read-only for
+  the other side. The next start of the container corrects that.
+
+For anything outside the workspace use `podman unshare`, e.g.
+`podman unshare ls solidcraft-config/.config`.
 
 The volume is mounted with `:Z`, which SELinux hosts (Fedora, RHEL) need. If your container
 runtime rejects the option, remove it in `compose.yml`.

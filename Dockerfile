@@ -181,6 +181,16 @@ RUN \
   fi
 
 # ---------------------------------------------------------------------------
+# setfacl: lets the init script give the host user write access to the
+# workspace under rootless Podman.
+# ---------------------------------------------------------------------------
+RUN \
+  apt-get update && \
+  apt-get install -y --no-install-recommends acl && \
+  apt-get autoclean && \
+  rm -rf /var/lib/apt/lists/* /var/tmp/* /tmp/*
+
+# ---------------------------------------------------------------------------
 # Desktop defaults (autostart SolidCraft, right-click menu), the slicer and
 # stress-check MCP servers and the s6-overlay hooks provided by the linuxserver base image.
 # Menu entries of slicers that were left out are removed.
