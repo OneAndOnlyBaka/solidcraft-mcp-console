@@ -1,0 +1,4 @@
+# Everything in this repository ends up in a Linux container, so text files
+# are checked out with LF line endings on every system. With CRLF (what Git
+# for Windows writes by default) the start scripts fail in the container.
+* text=auto eol=lf

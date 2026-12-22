@@ -129,6 +129,28 @@ fi
 if [ -f /opt/.fem-installed ]; then
   put_guide /opt/fem-mcp/GUIDE.md fem.md
 fi
+#    The tools for own calculations are always in the image.
+put_guide /opt/python-tools/GUIDE.md python-tools.md
+
+# 5. A CLAUDE.md for the workspace that points Claude Code to the guides.
+#    Created once: it is the user's file from then on and never overwritten.
+if [ ! -e "${WORKSPACE_DIR}/CLAUDE.md" ]; then
+  s6-setuidgid abc cp /opt/python-tools/CLAUDE.md "${WORKSPACE_DIR}/CLAUDE.md" ||
+    echo "[solidcraft-mcp-init] WARNING: could not write CLAUDE.md"
+fi
+
+# 6. The desktop's autostart file is copied into the volume once, on the first
+#    start. One written by an image built from a checkout with CRLF line
+#    endings keeps SolidCraft from starting ("solidcraft\r: not found") even
+#    after a rebuild, so carriage returns are taken out of it here. Rewritten
+#    in place: owner and mode stay as they are.
+for AUTOSTART in "${HOME_DIR}/.config/labwc/autostart" "${HOME_DIR}/.config/openbox/autostart"; do
+  if [ -f "${AUTOSTART}" ] && grep -q $'\r' "${AUTOSTART}"; then
+    FIXED="$(tr -d '\r' < "${AUTOSTART}")"
+    printf '%s\n' "${FIXED}" > "${AUTOSTART}"
+    echo "[solidcraft-mcp-init] removed Windows line endings from ${AUTOSTART}"
+  fi
+done
 
 # mkdir -p above runs as root and creates the parents root-owned; SolidCraft
 # (running as abc) must be able to create ~/.local/share/solidcraft there for

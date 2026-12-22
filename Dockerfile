@@ -181,12 +181,43 @@ RUN \
   fi
 
 # ---------------------------------------------------------------------------
-# setfacl: lets the init script give the host user write access to the
-# workspace under rootless Podman.
+# Tools for Claude Code in the web console. The user abc cannot install
+# anything later (no root, no pip), so they come with the image, all from
+# Debian's signed repository. /opt/python-tools/GUIDE.md lists them for the
+# agent; keep the two in step.
+#   acl                    setfacl, lets the init script give the host user
+#                          write access to the workspace under rootless Podman
+#   unzip zip              look into and repack 3MF files (ZIP archives)
+#   admesh                 check and repair STL files before slicing
+#   python3-trimesh        sizes, volume, sections, watertightness of meshes
+#   python3-rtree          ray and point-inside tests in trimesh
+#   python3-shapely, python3-mapbox-earcut, python3-networkx
+#                          sections as 2D areas and extrusion in trimesh
+#   python3-matplotlib     charts of results
+#   python3-pint           calculating with units
+#   python3-uncertainties  carrying tolerances through a calculation
+#   python3-meshio         reading and converting mesh formats (VTK, ...)
+#   python3-lmfit          fitting curves to measured values
+# NumPy, SciPy and SymPy come along as dependencies. Together about 0.4 GB
+# (less with INSTALL_FEM, which shares NumPy and SciPy).
 # ---------------------------------------------------------------------------
 RUN \
   apt-get update && \
-  apt-get install -y --no-install-recommends acl && \
+  apt-get install -y --no-install-recommends \
+    acl \
+    unzip \
+    zip \
+    admesh \
+    python3-trimesh \
+    python3-rtree \
+    python3-shapely \
+    python3-mapbox-earcut \
+    python3-networkx \
+    python3-matplotlib \
+    python3-pint \
+    python3-uncertainties \
+    python3-meshio \
+    python3-lmfit && \
   apt-get autoclean && \
   rm -rf /var/lib/apt/lists/* /var/tmp/* /tmp/*
 
@@ -194,12 +225,20 @@ RUN \
 # Desktop defaults (autostart SolidCraft, right-click menu), the slicer and
 # stress-check MCP servers and the s6-overlay hooks provided by the linuxserver base image.
 # Menu entries of slicers that were left out are removed.
+# Carriage returns are stripped from the copied files: a checkout with CRLF
+# line endings (Git for Windows without this repository's .gitattributes, a
+# ZIP download edited on Windows) would otherwise build fine and then fail at
+# start, with the password check in the init script not running at all.
 # ---------------------------------------------------------------------------
 COPY rootfs/opt/ /opt/
 COPY rootfs/defaults/ /defaults/
 COPY rootfs/custom-cont-init.d/ /custom-cont-init.d/
 COPY rootfs/custom-services.d/ /custom-services.d/
-RUN chmod +x /custom-cont-init.d/*.sh /custom-services.d/* && \
+RUN sed -i 's/\r$//' \
+    /custom-cont-init.d/*.sh /custom-services.d/* \
+    /defaults/autostart /defaults/autostart_wayland /defaults/menu.xml /defaults/menu_wayland.xml \
+    /opt/slicer-mcp/* /opt/fem-mcp/* /opt/python-tools/* && \
+  chmod +x /custom-cont-init.d/*.sh /custom-services.d/* && \
   for name in crealityprint bambustudio; do \
     [ -d "/opt/${name}" ] || sed -i "\\#/usr/local/bin/${name}<#d" /defaults/menu.xml /defaults/menu_wayland.xml; \
   done

@@ -35,12 +35,14 @@ All four run in the same container as the same user, so the MCP server reaches t
 
 ## Requirements
 
-- A Linux x86_64 host (SolidCraft is installed from its `linux-x86_64` package).
+- A Linux x86_64 host (SolidCraft is installed from its `linux-x86_64` package). Windows with
+  Docker Desktop (WSL 2 backend) runs the same Linux container, but is not tested; see
+  [Troubleshooting](#troubleshooting) for line endings.
 - Docker with the Compose plugin, or Podman with `podman-compose`.
 - Internet access during the build and on first start (the console's extensions are downloaded
   then).
 - A Claude account to log in to Claude Code.
-- About 4.5 GB of disk space for the image (about 6 GB with both slicers, 0.3 GB more with the
+- About 4.9 GB of disk space for the image (about 6.4 GB with both slicers, 0.3 GB more with the
   stress check).
 
 ## Quick start
@@ -231,10 +233,23 @@ read the results, what to do about errors.
 |---|---|---|
 | `crealityprint`, `bambustudio` | [rootfs/opt/slicer-mcp/GUIDE.md](rootfs/opt/slicer-mcp/GUIDE.md) | `mcp-guides/slicer.md` |
 | `fem` | [rootfs/opt/fem-mcp/GUIDE.md](rootfs/opt/fem-mcp/GUIDE.md) | `mcp-guides/fem.md` |
+| (no server: tools for own calculations) | [rootfs/opt/python-tools/GUIDE.md](rootfs/opt/python-tools/GUIDE.md) | `mcp-guides/python-tools.md` |
 
 The copies in the workspace are there for the servers that are built in and are refreshed on every
 start, so do not edit them. Claude can read the guides too (MCP resource `guide://usage`): just ask
 *"how do I use the fem server?"*.
+
+### Tools for own calculations
+
+Claude Code cannot install anything in the container (no root, no `pip`), so a set of tools for
+checks that no MCP server covers is always in the image: `unzip`/`zip` (3MF files), `admesh` (STL
+check and repair) and the Python libraries trimesh, shapely, NumPy, SciPy, SymPy, pint,
+uncertainties, lmfit, meshio and matplotlib. Ask for things like *"how large is the cross-section
+at the thinnest spot, and what stress do 40 N cause there?"* or *"plot the deflection over the
+load"*.
+
+So that Claude knows what is there, the first start puts a `CLAUDE.md` into the workspace that
+points to the guides. It is created once and yours to change; delete it to get a fresh one.
 
 ## Configuration
 
@@ -339,8 +354,11 @@ solidcraft-mcp-console/
     │   ├── fem.py                               #   meshing (Gmsh), solver (NumPy/SciPy), picture
     │   ├── warp.py                              #   warping: the print built up in shrinking bands
     │   └── GUIDE.md                             #   how to use it
+    ├── opt/python-tools/                        # no server: the tools for own calculations
+    │   ├── GUIDE.md                             #   what is installed, examples
+    │   └── CLAUDE.md                            #   copied to the workspace once, points Claude Code to the guides
     ├── defaults/                              # autostart SolidCraft, right-click menu
-    ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions
+    ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions, puts the guides into the workspace
     └── custom-services.d/code-server            # runs code-server as a supervised service
 ```
 
@@ -369,6 +387,12 @@ and the plate check from the G-code.
 - **An extension is missing (Claude Code, CAD Viewer, GCode Viewer, PDF viewer).** They are installed on first
   start and need network access; the container log (`docker logs solidcraft-mcp-console`) says so
   if one failed. It is retried on every start.
+- **On Windows: the web console does not come up, the desktop stays empty, the log shows
+  `$'\r': command not found`.** The image was built from files with Windows line endings (CRLF).
+  The build removes them now: update your checkout (`git pull`) and rebuild with
+  `docker compose up -d --build`. New clones get Unix line endings through `.gitattributes`. To
+  convert an existing checkout as well, run `git rm --cached -r . && git reset --hard`; this
+  discards local changes, your `.env` and `solidcraft-config/` are not touched.
 - **The stress check says the system is singular or the result is huge.** The held faces do not
   stop the part from moving. Hold a whole face, not an edge, and check the ids with `list_faces`.
 - **Slicing fails with an unknown setting.** Override names are the slicer's setting names
