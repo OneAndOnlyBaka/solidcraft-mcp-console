@@ -541,6 +541,9 @@ and the plate check from the G-code.
   `render` group does not carry over, so the node has to be readable and writable for everyone
   (`crw-rw-rw-`, the default on Fedora). On an SELinux host also check that
   `getsebool container_use_dri_devices` says `on`.
+- **`skills-git` reports a timeout on port 22 of github.com.** The network blocks SSH. GitHub also
+  answers on port 443: put `Host github.com`, `HostName ssh.github.com`, `Port 443` and
+  `HostKeyAlias github.com` (one per line) into `/config/.ssh/config` in the container.
 - **Claude does not see the MCP server.** Run `claude mcp list` in `/config/workspace`. "Pending
   approval" means you still have to approve it in Claude Code.
 - **The PDF viewer is listed as "disabled ... defined to run only in code-server for the
