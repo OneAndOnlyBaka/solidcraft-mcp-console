@@ -159,6 +159,9 @@ const names = (folder) => {
 function waitingCounts() {
   const count = new Map();
   for (const name of names(OUTBOX)) {
+    // the answer to a review Claude is still waiting for is picked up at once
+    const asked = readJson(path.join(REQUESTS, name));
+    if (asked && asked.until > Date.now() / 1000) continue;
     const item = readJson(path.join(OUTBOX, name));
     if (item) count.set(item.project || '', (count.get(item.project || '') || 0) + 1);
   }
