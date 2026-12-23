@@ -211,6 +211,8 @@
       colorButtons[name].style.background = COLORS[name];
     }
     canvas = el('canvas', { width: image.naturalWidth, height: image.naturalHeight,
+      // without this the mousedown after pointerdown takes the focus from the label's text field
+      onmousedown: (event) => event.preventDefault(),
       onpointerdown: down, onpointermove: move, onpointerup: up, onpointercancel: up });
     ctx = canvas.getContext('2d');
     stage = el('div', { class: 'stage' }, canvas);

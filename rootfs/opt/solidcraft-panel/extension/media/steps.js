@@ -89,7 +89,8 @@
     const open = state.steps.filter((step) => step.open).reverse();
     const old = state.steps.filter((step) => !step.open).reverse();
 
-    app.replaceChildren(
+    // el() flattens lists and drops empty entries; replaceChildren would print them as text.
+    app.replaceChildren(...el('div', {},
       el('div', { class: 'bar' },
         el('button', { onclick: () => vscode.postMessage({ type: 'desktop' }) }, t.desktop),
         el('button', { onclick: () => vscode.postMessage({ type: 'capture' }) }, t.capture)),
@@ -124,7 +125,7 @@
       open.length || old.length ? null : el('div', { class: 'empty' }, t.empty),
       open.map(stepNode),
       old.length ? el('h3', {}, t.earlier) : null,
-      old.map(stepNode));
+      old.map(stepNode)).childNodes);
 
     if (focused) {
       const again = document.getElementById(focused);
