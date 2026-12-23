@@ -1,0 +1,31 @@
+# SolidCraft: lock files, automatic backups, and manual copies of a design
+# (a tag marks such a state instead, see the skill "new-project")
+.~*.lock
+*.sc.bak
+*_before_*.sc
+*_vor_*.sc
+
+# Scratch, and results that can be computed again
+tmp/
+tmp_*/
+*.vtk
+*.gcode
+
+# Bundles and backups
+*.zip
+*.tar.gz
+
+# Python
+__pycache__/
+*.pyc
+venv/
+
+# Secrets, Claude Code, editors, system
+.env
+.claude/settings.local.json
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+*.log

@@ -139,7 +139,28 @@ if [ ! -e "${WORKSPACE_DIR}/CLAUDE.md" ]; then
     echo "[solidcraft-mcp-init] WARNING: could not write CLAUDE.md"
 fi
 
-# 6. The desktop's autostart file is copied into the volume once, on the first
+# 6. Version history for the projects. The skill "new-project" tells Claude
+#    Code how a project is set up, committed and what Git ignores; like the
+#    guides it is refreshed on every start. Other skills in that folder are
+#    the user's and are not touched.
+SKILL_DIR="${WORKSPACE_DIR}/.claude/skills/new-project"
+s6-setuidgid abc sh -c 'mkdir -p "$2" && rm -rf "$2" && cp -r "$1" "$2"' \
+  sh /opt/project-skill "${SKILL_DIR}" ||
+  echo "[solidcraft-mcp-init] WARNING: could not write the skill new-project"
+#    Git settings of the user abc (in /config, so they persist). Name and
+#    e-mail are only set if there are none yet: a commit needs them.
+#    diff.sc.textconv makes "git diff" show the document.json inside a
+#    SolidCraft design (a ZIP archive) for files marked "diff=sc", one value
+#    per line (the file itself is a single line).
+git_abc() { HOME="${HOME_DIR}" s6-setuidgid abc git config --global "$@"; }
+if command -v git >/dev/null 2>&1; then
+  git_abc --get user.name >/dev/null || git_abc user.name "${GIT_USER_NAME:-SolidCraft Workspace}"
+  git_abc --get user.email >/dev/null || git_abc user.email "${GIT_USER_EMAIL:-workspace@localhost}"
+  git_abc init.defaultBranch main
+  git_abc diff.sc.textconv "sh -c 'unzip -p \"\$0\" document.json | python3 -I -m json.tool'"
+fi
+
+# 7. The desktop's autostart file is copied into the volume once, on the first
 #    start. One written by an image built from a checkout with CRLF line
 #    endings keeps SolidCraft from starting ("solidcraft\r: not found") even
 #    after a rebuild, so carriage returns are taken out of it here. Rewritten

@@ -11,6 +11,7 @@ is not listed here, it is not there: say so instead of trying to install it.
 
 | Tool | Use it for |
 |---|---|
+| `git` | Version history of a project; how it is used here is in the skill `new-project` |
 | `unzip`, `zip` | Looking into a 3MF file (it is a ZIP archive): `unzip -l part.3mf` |
 | `admesh` | Checking and repairing an STL: holes, flipped normals, number of parts, volume |
 | `trimesh` | Measuring a mesh in Python: size, volume, centre of mass, sections, wall thickness |

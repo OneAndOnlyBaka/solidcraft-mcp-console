@@ -42,6 +42,10 @@ services:
       PASSWORD: "${PASSWORD:-}"
       BIND_ADDRESS: "${BIND_ADDRESS:-127.0.0.1}"
       ALLOW_NO_PASSWORD: "${ALLOW_NO_PASSWORD:-false}"
+      # Author of the commits Claude Code makes in the projects' Git
+      # repositories; only used while Git in the container has none set.
+      GIT_USER_NAME: "${GIT_USER_NAME:-SolidCraft Workspace}"
+      GIT_USER_EMAIL: "${GIT_USER_EMAIL:-workspace@localhost}"
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${DESKTOP_PORT:-3001}:3000"   # SolidCraft desktop in the browser (Selkies)
       - "${BIND_ADDRESS:-127.0.0.1}:${CONSOLE_PORT:-8080}:8080"   # Claude Code web console (code-server)

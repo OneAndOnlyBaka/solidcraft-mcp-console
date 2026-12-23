@@ -8,3 +8,6 @@ overwritten.
   using a server or library for the first time.
 - Tools and Python libraries available in the terminal (nothing can be installed later):
   @mcp-guides/python-tools.md
+- Each project is a folder of its own in this workspace with its own Git repository. The skill
+  `new-project` says how to set one up, when to commit and tag, and what Git ignores. Rules you
+  write into this file win over the skill.

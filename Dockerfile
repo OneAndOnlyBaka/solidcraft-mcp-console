@@ -188,6 +188,8 @@ RUN \
 #   acl                    setfacl, lets the init script give the host user
 #                          write access to the workspace under rootless Podman
 #   unzip zip              look into and repack 3MF files (ZIP archives)
+#   git                    version history of the projects in the workspace
+#                          (see /opt/project-skill)
 #   admesh                 check and repair STL files before slicing
 #   python3-trimesh        sizes, volume, sections, watertightness of meshes
 #   python3-rtree          ray and point-inside tests in trimesh
@@ -205,6 +207,7 @@ RUN \
   apt-get update && \
   apt-get install -y --no-install-recommends \
     acl \
+    git \
     unzip \
     zip \
     admesh \
@@ -223,7 +226,7 @@ RUN \
 
 # ---------------------------------------------------------------------------
 # Desktop defaults (autostart SolidCraft, right-click menu), the slicer and
-# stress-check MCP servers and the s6-overlay hooks provided by the linuxserver base image.
+# stress-check MCP servers, the project skill and the s6-overlay hooks provided by the linuxserver base image.
 # Menu entries of slicers that were left out are removed.
 # Carriage returns are stripped from the copied files: a checkout with CRLF
 # line endings (Git for Windows without this repository's .gitattributes, a
@@ -237,7 +240,8 @@ COPY rootfs/custom-services.d/ /custom-services.d/
 RUN sed -i 's/\r$//' \
     /custom-cont-init.d/*.sh /custom-services.d/* \
     /defaults/autostart /defaults/autostart_wayland /defaults/menu.xml /defaults/menu_wayland.xml \
-    /opt/slicer-mcp/* /opt/fem-mcp/* /opt/python-tools/* && \
+    /opt/slicer-mcp/* /opt/fem-mcp/* /opt/python-tools/* \
+    /opt/project-skill/SKILL.md /opt/project-skill/template/* /opt/project-skill/scripts/* && \
   chmod +x /custom-cont-init.d/*.sh /custom-services.d/* && \
   for name in crealityprint bambustudio; do \
     [ -d "/opt/${name}" ] || sed -i "\\#/usr/local/bin/${name}<#d" /defaults/menu.xml /defaults/menu_wayland.xml; \

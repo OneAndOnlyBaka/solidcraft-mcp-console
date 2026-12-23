@@ -251,6 +251,34 @@ load"*.
 So that Claude knows what is there, the first start puts a `CLAUDE.md` into the workspace that
 points to the guides. It is created once and yours to change; delete it to get a fresh one.
 
+### Projects and version history
+
+Git is in the image, and Claude keeps each project under version control: one folder per project in
+the workspace, each with its own local repository. How a project is set up, when Claude commits and
+what is ignored is written down in a skill, `new-project`
+([rootfs/opt/project-skill/SKILL.md](rootfs/opt/project-skill/SKILL.md)), that every start puts
+into `.claude/skills/new-project/` of the workspace. In short:
+
+- A new project gets a `.gitignore`, a `.gitattributes`, a `CLAUDE.md` with its state, and fixed
+  names for its subfolders (`print/`, `reference/`, `preview/`, ...).
+- Claude commits after each finished step and sets a tag before a larger change
+  (`before-<change>`), for a printed state (`printed-YYYY-MM-DD`) and for an approved one (`v1`).
+  Tags take the place of copies of the design file.
+- Ignored are SolidCraft's lock files and `.sc.bak` backups, scratch folders, G-code, FEM results,
+  archives and local settings. Designs, exported parts and pictures are committed.
+- A project without a remote stays local. If a project has one (you cloned it or added a remote),
+  Claude notices, asks once whether to push after every commit, only when told or never, and
+  keeps to that. It never force-pushes. The container holds no Git credentials unless you put
+  them there.
+
+The skill is refreshed on every start, so do not edit it. Your own rules (other folder names,
+commit messages in your language, a remote) go into the workspace's `CLAUDE.md`; they win.
+Projects that exist already are left alone until you ask Claude to put one under Git.
+
+Commits are made as "SolidCraft Workspace" unless you set `GIT_USER_NAME` and `GIT_USER_EMAIL` in
+`.env` before the first start, or run `git config --global user.name "..."` in the web console's
+terminal. `git diff` shows the changes of a `.sc` file as text.
+
 ## Configuration
 
 Copy `.env.example` to `.env` to change any of these. All are optional.
@@ -264,6 +292,7 @@ Copy `.env.example` to `.env` to change any of these. All are optional.
 | `CONSOLE_PORT` | `8080` | Host port of the Claude Code web console. |
 | `PUID` / `PGID` | `1000` | User and group the apps run as inside the container. |
 | `TZ` | `Etc/UTC` | Timezone. |
+| `GIT_USER_NAME` / `GIT_USER_EMAIL` | `SolidCraft Workspace` / `workspace@localhost` | Author of the commits in the projects' repositories. Applied only while Git in the container has no name set. |
 | `SOLIDCRAFT_VERSION` | `0.62.0` | SolidCraft release installed at build time (`latest` = newest; newer releases are untested here). The package is checked against the release's `SHA256SUMS.txt`. Rebuild after changing it. |
 | `INSTALL_CREALITY_PRINT` | `false` | Build Creality Print and its MCP server into the image (about 0.5 GB). Rebuild after changing it. |
 | `INSTALL_FEM` | `false` | Build the stress check and warping simulation (Gmsh, NumPy, SciPy) and its MCP server into the image (about 0.3 GB). Rebuild after changing it. |
@@ -285,6 +314,9 @@ Claude login, stays read-only or closed for you). Two things to know:
   SELinux label, and the container may not be able to read it until the next start.
 - A program that sets the permissions of a new file itself (`cp` does) can leave it read-only for
   the other side. The next start of the container corrects that.
+
+To use Git on the host in a project there, tell it once that the folder is yours despite the
+foreign owner: `git config --global --add safe.directory '*'` (or the project's path).
 
 For anything outside the workspace use `podman unshare`, e.g.
 `podman unshare ls solidcraft-config/.config`.
@@ -357,8 +389,12 @@ solidcraft-mcp-console/
     ├── opt/python-tools/                        # no server: the tools for own calculations
     │   ├── GUIDE.md                             #   what is installed, examples
     │   └── CLAUDE.md                            #   copied to the workspace once, points Claude Code to the guides
+    ├── opt/project-skill/                       # Claude Code skill "new-project": project layout, Git, ignore rules
+    │   ├── SKILL.md                             #   the rules
+    │   ├── template/                            #   .gitignore, .gitattributes and CLAUDE.md of a new project
+    │   └── scripts/new_project.sh               #   creates the folder and the repository
     ├── defaults/                              # autostart SolidCraft, right-click menu
-    ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions, puts the guides into the workspace
+    ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions, puts the guides and the skill into the workspace, Git defaults
     └── custom-services.d/code-server            # runs code-server as a supervised service
 ```
 
