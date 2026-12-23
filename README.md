@@ -9,6 +9,28 @@ what is wrong on a picture of the part, and send it back. Optionally
 the Creality Print and Bambu Studio slicers are built in too, so Claude can check that the part
 prints on your printer, and a stress check that tells whether it holds a load.
 
+## Don't describe the mistake. Circle it.
+
+*"The slot on the right, no, the other one, a bit wider"* is a tedious way to correct a 3D part.
+Here you draw on it:
+
+[![Left: a picture of the part with a red circle and the label "1 mm wider". Right: the part after the rework, with the wider channel and a smaller fillet](doc/images/review-rework.png)](doc/review-panel.md)
+
+- **Claude asks before it calls the work done.** You get a summary and pictures of the part, right
+  next to the model.
+- **Mark, rate, comment.** Circle the spot, pin a note to it, reject a single step and say why.
+- **Send it, and Claude carries on by itself.** Your marks and notes arrive in the chat, Claude
+  reworks the part and asks again, until you accept.
+- **Speak up any time.** Turn the model, capture the view, mark it. Claude gets it with your next
+  message.
+- **Nothing gets lost.** Every review is saved with its pictures in the project, ready to commit.
+
+It is part of the image, there is nothing extra to install. **[See how it works, with screenshots](doc/review-panel.md)**
+
+<sub>Pictures from a scripted demo; the changes to the part are real.</sub>
+
+## What is inside
+
 The container wires five things together:
 
 1. **[SolidCraft](https://github.com/tangency-labs/solidcraft) desktop**, a parametric CAD app,
@@ -94,8 +116,11 @@ The speech bubble with the cube in the activity bar opens the SolidCraft panel:
   feedback reaches only sessions working on that project. All sessions share one SolidCraft app;
   the guide says how Claude addresses its own design in it.
 
-Each review is saved with its pictures in the `reviews/` folder of the project. The guide has the
-details: [rootfs/opt/review-mcp/GUIDE.md](rootfs/opt/review-mcp/GUIDE.md).
+Each review is saved with its pictures in the `reviews/` folder of the project.
+
+**[Guide with screenshots: doc/review-panel.md](doc/review-panel.md)**, including how the chat picks
+up your review. The reference for the server behind it is
+[rootfs/opt/review-mcp/GUIDE.md](rootfs/opt/review-mcp/GUIDE.md).
 
 How it is put together: a Claude Code hook writes each tool call of the CAD servers to a file the
 panel watches; the `review` MCP server hands Claude's request to the panel and waits for your
@@ -492,6 +517,7 @@ solidcraft-mcp-console/
 ├── Dockerfile                    # Selkies base + SolidCraft .deb + Node.js + code-server .deb + Claude Code CLI + optional slicers
 ├── compose.yml                   # ports, volume, environment
 ├── .env.example                  # optional settings
+├── doc/                          # guide to the SolidCraft panel, with screenshots
 └── rootfs/
     ├── opt/slicer-mcp/                          # MCP server around the slicers' console mode
     │   ├── server.py                            #   tools, presets, running the slicer

@@ -16,14 +16,16 @@ import argparse
 import base64
 import json
 import os
+import queue
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
 
 SERVER_NAME = "review"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.1.1"
 GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUIDE.md")
 GUIDE_URI = "guide://usage"
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -33,6 +35,15 @@ MAX_IMAGE_BYTES = 4 * 1024 * 1024
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 
 ALLOWED = []
+
+# Written by the thread that reads stdin, so that a waiting request_review
+# notices when the user stops Claude or closes the chat.
+CANCELLED = []                      # ids of the calls the client gave up
+CLOSED = threading.Event()          # stdin has ended
+
+
+class Cancelled(Exception):
+    """The client no longer waits for the reply to this call."""
 
 
 class ToolError(Exception):
@@ -145,7 +156,7 @@ def replace_older(project):
             remove(path)
 
 
-def request_review(args):
+def request_review(args, given_up):
     summary = args.get("summary")
     if not isinstance(summary, str) or not summary.strip():
         raise ToolError("summary is required: what was done and what the user should look at")
@@ -177,6 +188,13 @@ def request_review(args):
     common.write_json(path, request)
 
     while True:
+        if given_up():
+            # Claude was stopped: nobody reads the reply. The request stays in
+            # the panel, and the answer is left for pending_feedback, also one
+            # that has just arrived.
+            if os.path.exists(path):
+                common.write_json(path, dict(request, until=0))
+            raise Cancelled
         late = time.time() >= deadline
         if late and os.path.exists(path):
             # nobody waits from here on: an answer now goes to pending_feedback.
@@ -203,7 +221,7 @@ def request_review(args):
                     "pending_feedback returns it; you are told so with their next message."}, []
 
 
-def pending_feedback(args):
+def pending_feedback(args, given_up):
     common.ensure_dirs()
     wanted = project_named(args.get("project"))
     if wanted is None:
@@ -327,8 +345,11 @@ def handle(message):
             raise LookupError(f"unknown tool: {params.get('name')}")
         pictures = []
         try:
-            result, pictures = tool["run"](params.get("arguments") or {})
+            result, pictures = tool["run"](params.get("arguments") or {},
+                                           lambda: CLOSED.is_set() or message.get("id") in CANCELLED)
             failed = False
+        except Cancelled:
+            raise
         except ToolError as error:
             result, failed = {"error": str(error)}, True
         except Exception as error:  # keep the server alive; report the cause
@@ -340,6 +361,31 @@ def handle(message):
     raise LookupError(f"method not found: {method}")
 
 
+def read_messages(messages):
+    """Runs in a thread of its own: puts the requests into the queue, notes
+    cancelled calls at once, and ends the queue with None."""
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except ValueError as error:
+            messages.put(error)
+            continue
+        if not isinstance(message, dict):
+            continue
+        if "id" in message:
+            messages.put(message)
+        elif message.get("method") == "notifications/cancelled":
+            call = (message.get("params") or {}).get("requestId")
+            if isinstance(call, (str, int)):
+                CANCELLED.append(call)
+        # other notifications: nothing to do
+    CLOSED.set()
+    messages.put(None)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--allow-path", action="append", default=[],
@@ -347,19 +393,21 @@ def main():
     options = parser.parse_args()
     ALLOWED.extend(os.path.realpath(p) for p in (options.allow_path or [os.getcwd()]))
 
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            message = json.loads(line)
-        except ValueError:
+    messages = queue.Queue()
+    threading.Thread(target=read_messages, args=(messages,), daemon=True).start()
+    while True:
+        message = messages.get()
+        if message is None:
+            break
+        if isinstance(message, ValueError):
             reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
         else:
-            if not isinstance(message, dict) or "id" not in message:
-                continue  # notification: nothing to answer
+            if message["id"] in CANCELLED:
+                continue  # given up before it was its turn
             try:
                 reply = {"jsonrpc": "2.0", "id": message["id"], "result": handle(message)}
+            except Cancelled:
+                continue  # a cancelled call gets no reply
             except LookupError as error:
                 reply = {"jsonrpc": "2.0", "id": message["id"],
                          "error": {"code": -32601, "message": str(error.args[0])}}

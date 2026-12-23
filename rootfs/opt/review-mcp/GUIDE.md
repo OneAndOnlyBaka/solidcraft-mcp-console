@@ -30,8 +30,8 @@ Claude's summary appears at the top of the panel, with the pictures it took.
 Claude receives the verdict, the rejected steps with your reasons, the labels as text and the
 marked pictures, and continues: on *Rework* it fixes what you marked and asks again.
 
-Claude waits 15 minutes for the review. If you answer later, the review is not lost: Claude gets
-it together with your next message.
+Claude waits 15 minutes for the review. If you answer later, or stopped Claude while it waited, the
+review is not lost: Claude gets it together with your next message.
 
 ## Giving feedback on your own
 
