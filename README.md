@@ -3,11 +3,13 @@
 [![M8ven Score](https://m8ven.ai/badge/mcp/oneandonlybaka-solidcraft-mcp-console-4jfc8z?v=f0dd37242d1836287ba65c83f6ab14a0)](https://m8ven.ai/mcp/oneandonlybaka-solidcraft-mcp-console-4jfc8z?s=readme)
 
 SolidCraft, its MCP server and a Claude Code web console in a single container: describe a part
-in plain language and watch Claude build it live in the CAD app, all from a browser. Optionally
+in plain language and watch Claude build it live in the CAD app, all in one browser tab. A panel
+lists every step Claude takes, and when it is done you review the result: rate the steps, circle
+what is wrong on a picture of the part, and send it back. Optionally
 the Creality Print and Bambu Studio slicers are built in too, so Claude can check that the part
 prints on your printer, and a stress check that tells whether it holds a load.
 
-The container wires four things together:
+The container wires five things together:
 
 1. **[SolidCraft](https://github.com/tangency-labs/solidcraft) desktop**, a parametric CAD app,
    installed from the upstream `.deb` release on top of
@@ -27,7 +29,12 @@ The container wires four things together:
    it to slice an exported part for a given printer and read back whether it fits, whether the
    settings are valid, and the print time and filament use.
 
-All four run in the same container as the same user, so the MCP server reaches the app over
+5. **The SolidCraft panel**, an extension for the web console written for this repository: the
+   SolidCraft desktop as a tab next to your files, the list of steps Claude takes in the CAD app,
+   the slicer and the stress check, and the review. See
+   [SolidCraft panel, steps and review](#solidcraft-panel-steps-and-review).
+
+All five run in the same container as the same user, so the MCP server reaches the app over
 `localhost` and no cross-container networking is needed.
 
 > This is an unofficial community project. It is not affiliated with or endorsed by Anthropic,
@@ -53,23 +60,43 @@ cd solidcraft-mcp-console
 docker compose up -d --build      # or: podman-compose up -d --build
 ```
 
-The first build takes a few minutes. Then open:
-
-| URL | What |
-|---|---|
-| `http://localhost:3001/` | SolidCraft desktop in the browser |
-| `http://localhost:8080/` | Claude Code web console (VS Code Web) |
+The first build takes a few minutes. Then open `http://localhost:8080/`: the web console (VS Code
+Web) with Claude Code, and the SolidCraft desktop as a tab in it. There is no second address.
 
 ### Connect Claude Code to SolidCraft
 
 1. Open the web console on port 8080. It opens `/config/workspace`, which contains a `.mcp.json`
-   registering the `solidcraft` MCP server (and `crealityprint` / `bambustudio` if you built the
-   slicers in).
+   registering the `solidcraft` and `review` MCP servers (and `crealityprint` / `bambustudio` /
+   `fem` if you built them in). The SolidCraft desktop opens as a tab; if you closed it, the cube
+   in the activity bar on the left brings it back (*Open SolidCraft*).
 2. Open a terminal (``Ctrl+` ``), run `claude` and log in (once; the login is kept in the volume).
 3. Approve the MCP servers when asked. `claude mcp list` shows
    "Pending approval" until you do.
 4. Ask for something, e.g. *"create a 40×20×10 mm block with a 6 mm hole through the middle"*, and
-   watch it happen in the SolidCraft tab on port 3001.
+   watch it happen in the SolidCraft tab. Drag the tab to the side to see it next to Claude.
+
+### SolidCraft panel, steps and review
+
+The cube in the activity bar opens the SolidCraft panel:
+
+- **Steps.** Every command Claude runs in SolidCraft, every slicer run and every stress check
+  appears as it happens, green or red, with what was sent and what came back.
+- **Review.** When Claude has finished a piece of work it asks for your review instead of just
+  saying "done". You rate the steps with 👍 / 👎, give a reason for a rejected one, and choose
+  *Accept* or *Rework*. Claude gets that back and continues.
+- **Marks on pictures.** Click a picture of the part and draw on it: a red circle around a spot,
+  an arrow, a numbered label with a note ("2 mm higher"). Claude receives the marked picture and
+  the notes.
+- **Feedback at any time.** Turn the model to a spot, press *Capture view*, mark it and send it.
+  Claude gets it with your next message.
+
+Each review is saved with its pictures in the `reviews/` folder of the project. The guide has the
+details: [rootfs/opt/review-mcp/GUIDE.md](rootfs/opt/review-mcp/GUIDE.md).
+
+How it is put together: a Claude Code hook writes each tool call of the CAD servers to a file the
+panel watches; the `review` MCP server hands Claude's request to the panel and waits for your
+answer; the desktop tab shows the Selkies stream through the web console's own proxy
+(`/proxy/3000/`). Nothing of this leaves the container.
 
 ### Check that a part prints
 
@@ -233,6 +260,7 @@ read the results, what to do about errors.
 |---|---|---|
 | `crealityprint`, `bambustudio` | [rootfs/opt/slicer-mcp/GUIDE.md](rootfs/opt/slicer-mcp/GUIDE.md) | `mcp-guides/slicer.md` |
 | `fem` | [rootfs/opt/fem-mcp/GUIDE.md](rootfs/opt/fem-mcp/GUIDE.md) | `mcp-guides/fem.md` |
+| `review` (with the SolidCraft panel) | [rootfs/opt/review-mcp/GUIDE.md](rootfs/opt/review-mcp/GUIDE.md) | `mcp-guides/review.md` |
 | (no server: tools for own calculations) | [rootfs/opt/python-tools/GUIDE.md](rootfs/opt/python-tools/GUIDE.md) | `mcp-guides/python-tools.md` |
 
 The copies in the workspace are there for the servers that are built in and are refreshed on every
@@ -277,7 +305,7 @@ Projects that exist already are left alone until you ask Claude to put one under
 
 Commits are made as "SolidCraft Workspace" unless you set `GIT_USER_NAME` and `GIT_USER_EMAIL` in
 `.env` before the first start, or run `git config --global user.name "..."` in the web console's
-terminal. `git diff` shows the changes of a `.sc` file as text.
+terminal. `git diff` shows the changes of a `.sc` file as text (`solidcraft-cli textconv`).
 
 ## Configuration
 
@@ -285,10 +313,9 @@ Copy `.env.example` to `.env` to change any of these. All are optional.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BIND_ADDRESS` | `127.0.0.1` | Address the web ports are published on. `0.0.0.0` exposes them to the network and then requires `PASSWORD`; read [Security](#security) first. |
-| `PASSWORD` | *(empty)* | Password for the console and the desktop (user `abc`). Required unless `BIND_ADDRESS` is loopback. |
+| `BIND_ADDRESS` | `127.0.0.1` | Address the web console is published on. `0.0.0.0` exposes it to the network and then requires `PASSWORD`; read [Security](#security) first. |
+| `PASSWORD` | *(empty)* | Password for the console, which the desktop is part of. Required unless `BIND_ADDRESS` is loopback. |
 | `ALLOW_NO_PASSWORD` | `false` | Skip the password requirement, e.g. behind an authenticating reverse proxy. |
-| `DESKTOP_PORT` | `3001` | Host port of the SolidCraft desktop. |
 | `CONSOLE_PORT` | `8080` | Host port of the Claude Code web console. |
 | `PUID` / `PGID` | `1000` | User and group the apps run as inside the container. |
 | `TZ` | `Etc/UTC` | Timezone. |
@@ -332,13 +359,16 @@ the [Selkies base image docs](https://github.com/linuxserver/docker-baseimage-se
 
 ## Security
 
-Whoever reaches the two web ports controls the desktop and a Claude Code session logged in to your
+Whoever reaches the web console controls the desktop and a Claude Code session logged in to your
 account, so the defaults are conservative:
 
-- **Loopback only.** Both ports are published on `127.0.0.1` unless you set `BIND_ADDRESS`.
+- **Loopback only.** The port is published on `127.0.0.1` unless you set `BIND_ADDRESS`.
+- **One door.** Only the web console is published. The desktop's web server listens on loopback
+  inside the container and is reached through the console's proxy, behind the console's login; it
+  has no port and no login of its own. A `compose.yml` from an older version that still publishes
+  port 3001 gets no answer there.
 - **Password required on the network.** With any other `BIND_ADDRESS` the container refuses to
-  start until `PASSWORD` is set in `.env`. It protects the code-server console and, as HTTP basic
-  auth, the desktop (user `abc`, or `CUSTOM_USER`). If a reverse proxy in front already handles
+  start until `PASSWORD` is set in `.env`. If a reverse proxy in front already handles
   authentication, set `ALLOW_NO_PASSWORD=true` instead.
 - **No root inside the container.** The base image gives user `abc` password-less `sudo`;
   `DISABLE_SUDO=true` turns that off and `no-new-privileges` stops `sudo`, `su` and other setuid
@@ -351,13 +381,19 @@ account, so the defaults are conservative:
   Bambu Studio are each one pinned AppImage, checked against the release asset's SHA-256. Node.js comes from the signed apt
   repository already configured in the base image.
 
-Password and basic auth travel in plain HTTP. Off your own machine, keep the container on a
+The password travels in plain HTTP. Off your own machine, keep the container on a
 trusted network or behind a reverse proxy with TLS, and do not expose it to the internet directly.
 
 SolidCraft's control channel listens on `127.0.0.1` inside the container only and requires a
 per-launch token. The MCP server may only touch files in `/config/workspace`, plus the folders of
 designs it opens or saves and SolidCraft's recovery folder; change the `--allow-path` argument in
 `rootfs/custom-cont-init.d/10-solidcraft-mcp.sh` to widen that.
+
+The panel's parts open no network connection either: the extension, the `review` server and the
+Claude Code hook (`/etc/claude-code/managed-settings.json`, system-wide, so none of your own
+settings files is changed) exchange files in `/config/.local/state/solidcraft-panel`. The hook
+records the calls of the CAD servers only, with pictures left out. `review` reads pictures from
+`/config/workspace` only.
 
 The slicer MCP server is three Python files using only the standard library. It reads models
 from and writes its output to `/config/workspace` only (its own `--allow-path`), opens no network
@@ -389,12 +425,20 @@ solidcraft-mcp-console/
     ├── opt/python-tools/                        # no server: the tools for own calculations
     │   ├── GUIDE.md                             #   what is installed, examples
     │   └── CLAUDE.md                            #   copied to the workspace once, points Claude Code to the guides
+    ├── opt/review-mcp/                          # the review: Claude asks, the user answers in the panel
+    │   ├── server.py                            #   MCP server: request_review, pending_feedback
+    │   ├── hook.py                              #   Claude Code hook: records the steps, announces waiting feedback
+    │   ├── managed-settings.json                #   registers the hook, copied to /etc/claude-code
+    │   └── GUIDE.md                             #   how to use panel and server
+    ├── opt/solidcraft-panel/                    # code-server extension: desktop tab, steps, review, marking pictures
+    │   ├── extension/                           #   plain JavaScript, no build step, no dependencies
+    │   └── build_vsix.py                        #   packs it at image build
     ├── opt/project-skill/                       # Claude Code skill "new-project": project layout, Git, ignore rules
     │   ├── SKILL.md                             #   the rules
     │   ├── template/                            #   .gitignore, .gitattributes and CLAUDE.md of a new project
     │   └── scripts/new_project.sh               #   creates the folder and the repository
     ├── defaults/                              # autostart SolidCraft, right-click menu
-    ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions, puts the guides and the skill into the workspace, Git defaults
+    ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions, installs the extensions and the panel, puts the guides and the skill into the workspace, Git defaults
     └── custom-services.d/code-server            # runs code-server as a supervised service
 ```
 
@@ -418,8 +462,20 @@ and the plate check from the G-code.
 - **Claude's changes do not show up in the SolidCraft window.** The MCP server then runs without
   the app. Check the line above; if the file is missing, the app is closed or was started without
   `SOLIDCRAFT_CONTROL_PORT`. Start it again from the desktop's right-click menu.
+- **The SolidCraft tab is empty or asks for a login.** Reload the web console. The tab loads
+  `/proxy/3000/` of the console; if you put a reverse proxy in front, it has to pass WebSockets and
+  that path through.
+- **The panel shows no steps.** The steps come from a Claude Code hook; start a new Claude session
+  after updating the container. `cat /etc/claude-code/managed-settings.json` shows the hook.
+- **Port 3001 no longer answers.** The desktop is a tab of the web console now (port 8080).
+  Remove `DESKTOP_PORT` from your `.env` and the port line from an older `compose.yml`.
 - **Claude does not see the MCP server.** Run `claude mcp list` in `/config/workspace`. "Pending
   approval" means you still have to approve it in Claude Code.
+- **The PDF viewer is listed as "disabled ... defined to run only in code-server for the
+  Desktop".** The start script adds `"remote.extensionKind": {"tomoki1207.pdf": ["workspace"]}` to
+  the console's user settings, which makes it run. If your settings file has comments in it, the
+  script leaves it alone: add that line yourself (*Preferences: Open User Settings (JSON)*) and
+  reload the page.
 - **An extension is missing (Claude Code, CAD Viewer, GCode Viewer, PDF viewer).** They are installed on first
   start and need network access; the container log (`docker logs solidcraft-mcp-console`) says so
   if one failed. It is retried on every start.

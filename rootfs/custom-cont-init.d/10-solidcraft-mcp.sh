@@ -15,7 +15,8 @@ CODE_SERVER_EXT="${CODE_SERVER_DATA}/extensions"
 #   Anthropic.claude-code   Claude Code itself
 #   thingraph.cad-viewer    3D preview of STL / STEP / OBJ files
 #   thingraph.gcode-viewer  toolpath preview of sliced G-code (and 3MF)
-#   tomoki1207.pdf          PDF viewer (drawings, data sheets)
+#   tomoki1207.pdf          PDF viewer (drawings, data sheets); made to run in the
+#                           web console further down
 CODE_SERVER_EXTENSIONS="Anthropic.claude-code thingraph.cad-viewer thingraph.gcode-viewer tomoki1207.pdf"
 
 echo "[solidcraft-mcp-init] setting up SolidCraft MCP + Claude Code web console"
@@ -27,7 +28,7 @@ case "${BIND_ADDRESS:-127.0.0.1}" in
   127.*|localhost|::1|"[::1]") ;;
   *)
     if [ -z "${PASSWORD:-}" ] && [ "${ALLOW_NO_PASSWORD:-false}" != "true" ]; then
-      echo "[solidcraft-mcp-init] ERROR: BIND_ADDRESS=${BIND_ADDRESS} publishes the web ports beyond"
+      echo "[solidcraft-mcp-init] ERROR: BIND_ADDRESS=${BIND_ADDRESS} publishes the web console beyond"
       echo "[solidcraft-mcp-init] this machine, but no PASSWORD is set. Set PASSWORD in .env, or"
       echo "[solidcraft-mcp-init] ALLOW_NO_PASSWORD=true if something in front already authenticates."
       echo "[solidcraft-mcp-init] Stopping the container."
@@ -68,6 +69,13 @@ if [ -f /opt/.fem-installed ]; then
       \"args\": [\"/opt/fem-mcp/server.py\", \"--allow-path\", \"${WORKSPACE_DIR}\"]
     }"
 fi
+#    "review" is the other end of the SolidCraft panel in the web console:
+#    Claude asks the user for a review there and receives it.
+SLICER_SERVERS="${SLICER_SERVERS},
+    \"review\": {
+      \"command\": \"python3\",
+      \"args\": [\"/opt/review-mcp/server.py\", \"--allow-path\", \"${WORKSPACE_DIR}\"]
+    }"
 cat > "${WORKSPACE_DIR}/.mcp.json" <<EOF
 {
   "mcpServers": {
@@ -96,7 +104,44 @@ for EXT in ${CODE_SERVER_EXTENSIONS}; do
   fi
 done
 
-chown -R abc:abc "${WORKSPACE_DIR}" "${CODE_SERVER_DATA}"
+#    The SolidCraft panel comes with the image (/opt/solidcraft-panel), not
+#    from the registry: installed again whenever its version changes.
+PANEL_VSIX="/opt/solidcraft-panel/solidcraft-panel.vsix"
+PANEL_VERSION="$(jq -r '.version' /opt/solidcraft-panel/extension/package.json 2>/dev/null)"
+PANEL_MARKER="${CODE_SERVER_EXT}/.solidcraft-panel-${PANEL_VERSION}-installed"
+if [ -f "${PANEL_VSIX}" ] && [ ! -f "${PANEL_MARKER}" ]; then
+  if code-server --extensions-dir "${CODE_SERVER_EXT}" --user-data-dir "${CODE_SERVER_DATA}" \
+      --install-extension "${PANEL_VSIX}" --force; then
+    rm -f "${CODE_SERVER_EXT}"/.solidcraft-panel-*-installed
+    touch "${PANEL_MARKER}"
+  else
+    echo "[solidcraft-mcp-init] WARNING: could not install the SolidCraft panel extension"
+  fi
+fi
+#    The PDF viewer declares itself a desktop-only ("ui") extension, so the
+#    web console lists it as disabled although it needs nothing but the
+#    extension API. remote.extensionKind in the user settings makes it run
+#    on the server side. Only that one key is added; a settings file that
+#    is not plain JSON (comments) is left alone.
+USER_SETTINGS="${CODE_SERVER_DATA}/User/settings.json"
+mkdir -p "${CODE_SERVER_DATA}/User"
+[ -s "${USER_SETTINGS}" ] || echo '{}' > "${USER_SETTINGS}"
+if jq -e '."remote.extensionKind"."tomoki1207.pdf"' "${USER_SETTINGS}" >/dev/null 2>&1; then
+  :
+elif jq --indent 4 '."remote.extensionKind" = ((."remote.extensionKind" // {}) + {"tomoki1207.pdf": ["workspace"]})' \
+    "${USER_SETTINGS}" > "${USER_SETTINGS}.new" 2>/dev/null; then
+  cat "${USER_SETTINGS}.new" > "${USER_SETTINGS}"
+else
+  echo "[solidcraft-mcp-init] WARNING: could not enable the PDF viewer: add \"remote.extensionKind\": {\"tomoki1207.pdf\": [\"workspace\"]} to the web console's user settings"
+fi
+rm -f "${USER_SETTINGS}.new"
+
+#    Folder in which the panel, the review server and the Claude Code hook
+#    exchange steps and reviews (outside the workspace).
+PANEL_STATE="${HOME_DIR}/.local/state/solidcraft-panel"
+mkdir -p "${PANEL_STATE}"
+
+chown -R abc:abc "${WORKSPACE_DIR}" "${CODE_SERVER_DATA}" "${PANEL_STATE}"
 
 # 3. Rootless Podman/Docker: the host user who started the container is uid 0
 #    in here, and abc's files belong to a sub-uid that user cannot write to.
@@ -131,6 +176,8 @@ if [ -f /opt/.fem-installed ]; then
 fi
 #    The tools for own calculations are always in the image.
 put_guide /opt/python-tools/GUIDE.md python-tools.md
+#    So is the review server with the SolidCraft panel.
+put_guide /opt/review-mcp/GUIDE.md review.md
 
 # 5. A CLAUDE.md for the workspace that points Claude Code to the guides.
 #    Created once: it is the user's file from then on and never overwritten.
@@ -149,15 +196,15 @@ s6-setuidgid abc sh -c 'mkdir -p "$2" && rm -rf "$2" && cp -r "$1" "$2"' \
   echo "[solidcraft-mcp-init] WARNING: could not write the skill new-project"
 #    Git settings of the user abc (in /config, so they persist). Name and
 #    e-mail are only set if there are none yet: a commit needs them.
-#    diff.sc.textconv makes "git diff" show the document.json inside a
-#    SolidCraft design (a ZIP archive) for files marked "diff=sc", one value
-#    per line (the file itself is a single line).
+#    diff.sc.textconv makes "git diff" show a SolidCraft design (a ZIP
+#    archive) as text for files marked "diff=sc": the CLI prints the design
+#    and leaves out the caches that every save writes afresh.
 git_abc() { HOME="${HOME_DIR}" s6-setuidgid abc git config --global "$@"; }
 if command -v git >/dev/null 2>&1; then
   git_abc --get user.name >/dev/null || git_abc user.name "${GIT_USER_NAME:-SolidCraft Workspace}"
   git_abc --get user.email >/dev/null || git_abc user.email "${GIT_USER_EMAIL:-workspace@localhost}"
   git_abc init.defaultBranch main
-  git_abc diff.sc.textconv "sh -c 'unzip -p \"\$0\" document.json | python3 -I -m json.tool'"
+  git_abc diff.sc.textconv "solidcraft-cli textconv"
 fi
 
 # 7. The desktop's autostart file is copied into the volume once, on the first
@@ -176,6 +223,6 @@ done
 # mkdir -p above runs as root and creates the parents root-owned; SolidCraft
 # (running as abc) must be able to create ~/.local/share/solidcraft there for
 # its control port/token files, or the MCP server cannot find the app.
-chown abc:abc "${HOME_DIR}/.local" "${HOME_DIR}/.local/share"
+chown abc:abc "${HOME_DIR}/.local" "${HOME_DIR}/.local/share" "${HOME_DIR}/.local/state"
 
 echo "[solidcraft-mcp-init] done"

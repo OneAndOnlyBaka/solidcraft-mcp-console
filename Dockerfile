@@ -241,14 +241,43 @@ RUN sed -i 's/\r$//' \
     /custom-cont-init.d/*.sh /custom-services.d/* \
     /defaults/autostart /defaults/autostart_wayland /defaults/menu.xml /defaults/menu_wayland.xml \
     /opt/slicer-mcp/* /opt/fem-mcp/* /opt/python-tools/* \
-    /opt/project-skill/SKILL.md /opt/project-skill/template/* /opt/project-skill/scripts/* && \
+    /opt/project-skill/SKILL.md /opt/project-skill/template/* /opt/project-skill/scripts/* \
+    /opt/review-mcp/* /opt/solidcraft-panel/*.py /opt/solidcraft-panel/extension/*.* \
+    /opt/solidcraft-panel/extension/media/* && \
   chmod +x /custom-cont-init.d/*.sh /custom-services.d/* && \
   for name in crealityprint bambustudio; do \
     [ -d "/opt/${name}" ] || sed -i "\\#/usr/local/bin/${name}<#d" /defaults/menu.xml /defaults/menu_wayland.xml; \
   done
 
+# ---------------------------------------------------------------------------
+# The SolidCraft panel: one suite under the web console's address.
+#  - /opt/solidcraft-panel/extension is packed into a .vsix that the init
+#    script installs into code-server (desktop as a tab, steps, review).
+#  - The Claude Code hooks that feed the panel's list of steps go into the
+#    system-wide managed settings, so no settings file of the user is touched.
+#  - The desktop's web server (nginx of the base image) listens on loopback
+#    only and without its own basic auth: it is reached through code-server's
+#    proxy (/proxy/3000/), behind the console's login. With the loopback
+#    binding a published desktop port cannot reach it either. The base
+#    image's init copies this template on every start.
+# ---------------------------------------------------------------------------
+RUN \
+  python3 /opt/solidcraft-panel/build_vsix.py /opt/solidcraft-panel/extension \
+    /opt/solidcraft-panel/solidcraft-panel.vsix && \
+  mkdir -p /etc/claude-code && \
+  cp /opt/review-mcp/managed-settings.json /etc/claude-code/managed-settings.json && \
+  sed -i \
+    -e '/auth_basic/d' \
+    -e '/listen \[::\]:/d' \
+    -e 's/listen 3000 /listen 127.0.0.1:3000 /' \
+    -e 's/listen 3001 /listen 127.0.0.1:3001 /' \
+    /defaults/default.conf && \
+  grep -q 'listen 127.0.0.1:3000 ' /defaults/default.conf && \
+  grep -q 'listen 127.0.0.1:3001 ' /defaults/default.conf && \
+  ! grep -q -E 'auth_basic|listen \[' /defaults/default.conf
+
 ENV CODE_SERVER_PORT=8080
 
-EXPOSE 3000 8080
+EXPOSE 8080
 
 VOLUME /config

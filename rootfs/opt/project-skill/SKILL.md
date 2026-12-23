@@ -81,7 +81,7 @@ While the user chooses between variants, keep them as files next to the main des
 (`<Name>_variant_a.sc`) and commit them. After the choice, delete the ones not taken; they stay in
 the history.
 
-`git diff` and `git log -p` show the changes of a `.sc` as text (its `document.json`): use that to
+`git diff` and `git log -p` show the changes of a `.sc` as text (the design without its caches): use that to
 see which parameters and features a commit changed.
 
 ## Remote repositories

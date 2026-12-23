@@ -1,7 +1,8 @@
 * text=auto eol=lf
 
-# A SolidCraft design is a ZIP archive. "diff=sc" shows the changes in its
-# document.json (the container sets diff.sc.textconv); it is never merged.
+# A SolidCraft design is a ZIP archive. "diff=sc" shows its changes as text
+# (the container sets diff.sc.textconv to `solidcraft-cli textconv`); it is
+# never merged.
 *.sc   -text diff=sc -merge
 
 *.3mf  binary

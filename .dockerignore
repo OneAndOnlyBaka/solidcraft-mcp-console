@@ -4,3 +4,7 @@
 *
 !Dockerfile
 !rootfs/
+
+# Python caches from running the servers out of a checkout
+**/__pycache__
+**/*.pyc

@@ -1,0 +1,87 @@
+# Guide: the SolidCraft panel and the `review` server
+
+The web console has a **SolidCraft** entry in the activity bar (the cube on the left). It puts
+the CAD app, what Claude does in it and your judgement of the result into one place:
+
+- **SolidCraft desktop** as a tab next to your files. Open it with *Open SolidCraft* in the panel
+  or the command *SolidCraft: Open Desktop*.
+- **Steps**: every command Claude runs in SolidCraft, every slicer run and every stress check,
+  as it happens. Green dot = worked, red = failed. Click a step to see what was sent and what
+  came back.
+- **Review**: when Claude has finished a piece of work it asks for your review. You rate the
+  steps, mark places on pictures of the design and accept the work or send it back.
+
+The `review` MCP server is the other end of the panel: Claude calls it to ask for the review and
+receives what you send.
+
+## Reviewing when Claude asks
+
+Claude's summary appears at the top of the panel, with the pictures it took.
+
+1. **Mark the pictures.** Click a picture. Draw a circle around a spot, point at it with an arrow,
+   or set a numbered label and type what is wrong ("2 mm higher", "this edge is too sharp"). Red
+   is the default colour; yellow and green are there for "check this" and "keep this". *Done*
+   keeps the marks, and you can open the picture again to change them.
+2. **Rate the steps** with 👍 or 👎. A rejected step gets a line for the reason. You do not have
+   to rate every step.
+3. Write a **comment** if something concerns the whole result.
+4. Choose **Accept** or **Rework** and press *Send to Claude*.
+
+Claude receives the verdict, the rejected steps with your reasons, the labels as text and the
+marked pictures, and continues: on *Rework* it fixes what you marked and asks again.
+
+Claude waits 15 minutes for the review. If you answer later, the review is not lost: Claude gets
+it together with your next message.
+
+## Giving feedback on your own
+
+You do not have to wait for Claude to ask.
+
+1. Turn the model in the SolidCraft tab so that the spot is visible.
+2. Press *Capture view* in the panel. The picture opens for marking.
+3. Mark it, press *Done*, add a comment, press *Send feedback*.
+
+The panel shows "feedback waiting" until Claude has it. It is handed over with your next message
+to Claude, so write one, even a short "see my feedback".
+
+## Where reviews are kept
+
+Each review is saved as a Markdown file with its pictures in the `reviews/` folder of the project
+it belongs to (the folder most of the files of these steps lie in), or in `reviews/` of the
+workspace if there is none. They are ordinary project files: commit them with the design.
+
+## For Claude
+
+- Call `request_review` when a piece of work on a design is done and checked, before reporting it
+  as finished. Not after every command.
+- Take the pictures first with SolidCraft's `screenshot` tool and its `path`, into the project's
+  preview folder: the views that show what changed, each with a `title` naming the view. Up to 6.
+- Write `summary` in the user's language: what was done, what to look at, what is still open.
+- The reply holds `verdict` (`accept` or `rework`), `steps_rejected`, `comment`, the `pictures`
+  with their `marks` and, after the text, the marked pictures themselves. A mark's `x` and `y`
+  are fractions of the picture's width and height from the top left; look at the picture to see
+  which face or edge is meant, and ask if it is not clear.
+- On `rework`: fix what was rejected or marked, then call `request_review` again with new
+  pictures of the changed places.
+- A reply with `status: "pending"` means the user has not answered within the waiting time. Say
+  that the work waits for their review in the SolidCraft panel, and stop.
+- `pending_feedback` returns feedback the user gave on their own, and reviews that came late.
+  You are told when something is waiting. Each item is returned once.
+
+## Errors
+
+| Message | What to do |
+|---|---|
+| `image is outside the allowed folders` | Save the picture inside the workspace |
+| `image not found` | Take it first: `screenshot` with `path` |
+| `image must be a PNG or JPEG` | Pass a picture, not a model file |
+| *Could not capture the view* | SolidCraft is not running or has no design open: start it from the desktop's right-click menu and open the design |
+| The panel stays empty while Claude works | The steps come from a Claude Code hook in `/etc/claude-code/managed-settings.json`; start a new Claude session after the container was updated |
+| The SolidCraft tab stays black | Close the tab and open it again; if the app itself is closed, start it from the desktop's right-click menu |
+
+## Limits
+
+- Marks are positions in a picture, not on the model. Claude reads the place from the picture.
+- The review covers the steps since your last review; older steps are listed below as reviewed.
+- One request is open at a time: a new `request_review` replaces one that was not answered.
+- `REVIEW_TIMEOUT` (seconds, in the server's environment) changes how long Claude waits.

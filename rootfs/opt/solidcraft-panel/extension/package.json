@@ -1,0 +1,52 @@
+{
+  "name": "solidcraft-panel",
+  "displayName": "SolidCraft Panel",
+  "description": "SolidCraft in the web console: the desktop as a tab, the agent's steps as they happen, and review with marks on pictures of the design.",
+  "version": "0.1.0",
+  "publisher": "solidcraft-mcp-console",
+  "license": "MIT",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Other"],
+  "extensionKind": ["workspace"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "solidcraft", "title": "SolidCraft", "icon": "media/icon.svg" }
+      ]
+    },
+    "views": {
+      "solidcraft": [
+        { "type": "webview", "id": "solidcraft.steps", "name": "Steps and review" }
+      ]
+    },
+    "commands": [
+      { "command": "solidcraft.openDesktop", "title": "SolidCraft: Open Desktop", "icon": "$(device-desktop)" },
+      { "command": "solidcraft.giveFeedback", "title": "SolidCraft: Capture View and Give Feedback", "icon": "$(comment)" },
+      { "command": "solidcraft.clearSteps", "title": "SolidCraft: Clear Step List", "icon": "$(clear-all)" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "solidcraft.openDesktop", "when": "view == solidcraft.steps", "group": "navigation@1" },
+        { "command": "solidcraft.giveFeedback", "when": "view == solidcraft.steps", "group": "navigation@2" },
+        { "command": "solidcraft.clearSteps", "when": "view == solidcraft.steps", "group": "navigation@3" }
+      ]
+    },
+    "configuration": {
+      "title": "SolidCraft Panel",
+      "properties": {
+        "solidcraft.openDesktopOnStart": {
+          "type": "boolean",
+          "default": true,
+          "description": "Open the SolidCraft desktop as a tab when the web console starts."
+        },
+        "solidcraft.desktopPort": {
+          "type": "number",
+          "default": 3000,
+          "description": "Port of the SolidCraft desktop inside the container. The web console reaches it through its own proxy."
+        }
+      }
+    }
+  }
+}

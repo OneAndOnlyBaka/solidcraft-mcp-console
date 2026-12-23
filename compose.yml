@@ -36,9 +36,9 @@ services:
       # The base image gives user abc password-less sudo; turn it off so the
       # web console and Claude Code cannot become root in the container.
       DISABLE_SUDO: "true"
-      # Password for the web console (code-server) and the desktop (HTTP basic
-      # auth, user abc). Required when BIND_ADDRESS is not loopback; the
-      # container refuses to start otherwise. See README, Security.
+      # Password for the web console (code-server), which the desktop is part
+      # of. Required when BIND_ADDRESS is not loopback; the container refuses
+      # to start otherwise. See README, Security.
       PASSWORD: "${PASSWORD:-}"
       BIND_ADDRESS: "${BIND_ADDRESS:-127.0.0.1}"
       ALLOW_NO_PASSWORD: "${ALLOW_NO_PASSWORD:-false}"
@@ -47,8 +47,10 @@ services:
       GIT_USER_NAME: "${GIT_USER_NAME:-SolidCraft Workspace}"
       GIT_USER_EMAIL: "${GIT_USER_EMAIL:-workspace@localhost}"
     ports:
-      - "${BIND_ADDRESS:-127.0.0.1}:${DESKTOP_PORT:-3001}:3000"   # SolidCraft desktop in the browser (Selkies)
-      - "${BIND_ADDRESS:-127.0.0.1}:${CONSOLE_PORT:-8080}:8080"   # Claude Code web console (code-server)
+      # The one address of the suite: the Claude Code web console (code-server).
+      # The SolidCraft desktop is a tab in it, reached through the console's
+      # own proxy; it has no port of its own.
+      - "${BIND_ADDRESS:-127.0.0.1}:${CONSOLE_PORT:-8080}:8080"
     volumes:
       # Everything persistent (login, settings, workspace) lives here.
       # ":Z" relabels the folder for SELinux hosts (Fedora, RHEL, ...).
