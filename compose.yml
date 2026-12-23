@@ -28,6 +28,11 @@ services:
       - SYS_CHROOT
       - SETFCAP
     pids_limit: 4096
+    devices:
+      # Optional host GPU (AMD/Intel render node, see README, Rendering).
+      # Unset, /dev/null stands in: every container has it anyway, so
+      # nothing is passed through and rendering stays in software.
+      - "${GPU_DEVICE:-/dev/null}"
     environment:
       PUID: "${PUID:-1000}"
       PGID: "${PGID:-1000}"

@@ -220,6 +220,17 @@ for AUTOSTART in "${HOME_DIR}/.config/labwc/autostart" "${HOME_DIR}/.config/open
   fi
 done
 
+# 8. Say in the log whether a GPU passed through with GPU_DEVICE is usable by
+#    the user the apps run as. Without access they silently render in software.
+for NODE in /dev/dri/renderD*; do
+  [ -e "${NODE}" ] || continue
+  if s6-setuidgid abc sh -c '[ -r "$1" ] && [ -w "$1" ]' sh "${NODE}"; then
+    echo "[solidcraft-mcp-init] GPU ${NODE} is accessible"
+  else
+    echo "[solidcraft-mcp-init] WARNING: no access to the GPU ${NODE}, rendering stays in software; see README, Troubleshooting"
+  fi
+done
+
 # mkdir -p above runs as root and creates the parents root-owned; SolidCraft
 # (running as abc) must be able to create ~/.local/share/solidcraft there for
 # its control port/token files, or the MCP server cannot find the app.

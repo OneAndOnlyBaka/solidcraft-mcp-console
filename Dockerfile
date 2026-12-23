@@ -47,8 +47,9 @@ ENV TITLE=SolidCraft \
 # ---------------------------------------------------------------------------
 # SolidCraft desktop app + solidcraft-cli (headless runner and MCP server),
 # from the upstream .deb release. apt pulls in its runtime deps; the mesa
-# Vulkan drivers give it lavapipe (software Vulkan) since the container has
-# no GPU by default.
+# Vulkan drivers give it lavapipe (software Vulkan), since the container has
+# no GPU by default, and the AMD/Intel drivers for one passed through with
+# GPU_DEVICE.
 # ---------------------------------------------------------------------------
 RUN \
   echo "**** install solidcraft ****" && \

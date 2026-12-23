@@ -317,6 +317,7 @@ Copy `.env.example` to `.env` to change any of these. All are optional.
 | `PASSWORD` | *(empty)* | Password for the console, which the desktop is part of. Required unless `BIND_ADDRESS` is loopback. |
 | `ALLOW_NO_PASSWORD` | `false` | Skip the password requirement, e.g. behind an authenticating reverse proxy. |
 | `CONSOLE_PORT` | `8080` | Host port of the Claude Code web console. |
+| `GPU_DEVICE` | *(empty)* | Render node of a host GPU (AMD or Intel, Linux host), e.g. `/dev/dri/renderD128`. Empty = software rendering; see [Rendering](#rendering). No rebuild needed. |
 | `PUID` / `PGID` | `1000` | User and group the apps run as inside the container. |
 | `TZ` | `Etc/UTC` | Timezone. |
 | `GIT_USER_NAME` / `GIT_USER_EMAIL` | `SolidCraft Workspace` / `workspace@localhost` | Author of the commits in the projects' repositories. Applied only while Git in the container has no name set. |
@@ -353,9 +354,34 @@ runtime rejects the option, remove it in `compose.yml`.
 
 ### Rendering
 
-No GPU is passed through, so SolidCraft renders with Mesa's software Vulkan driver (lavapipe). That
-works, but large assemblies are slow. To use a host GPU, pass `/dev/dri` through as described in
-the [Selkies base image docs](https://github.com/linuxserver/docker-baseimage-selkies).
+By default no GPU is passed through, so SolidCraft renders with Mesa's software Vulkan driver
+(lavapipe). That works everywhere, but large assemblies are slow.
+
+On a Linux host with an AMD or Intel GPU you can switch to the GPU; its drivers are already in the
+image:
+
+1. Find the GPU's render node: `ls -l /dev/dri/by-path` lists them by PCI address (`lspci` shows
+   which card has which address). With a single GPU it is usually `/dev/dri/renderD128`.
+2. Set it in `.env`: `GPU_DEVICE=/dev/dri/renderD128`
+3. Save your work in SolidCraft and recreate the container: `docker compose up -d`. No rebuild is
+   needed.
+4. Check it:
+   `docker exec -u abc -e HOME=/config solidcraft-mcp-console solidcraft-cli gpu`. Under `chosen`
+   it names your card and `"tier": "hardware"`; `llvmpipe` means software rendering.
+
+The desktop and the video stream to your browser then use the GPU as well. While no browser shows
+the SolidCraft tab, the desktop draws only rarely, so Claude's screenshots of the window take a
+second or two.
+
+To go back, empty `GPU_DEVICE` and run `docker compose up -d` again.
+
+Where it does not help:
+
+- **NVIDIA with NVIDIA's own driver.** That needs the NVIDIA Container Toolkit on the host and is
+  not set up here. Leave `GPU_DEVICE` empty, or point it at a second AMD or Intel GPU.
+- **Windows / WSL 2.** WSL offers the GPU through DirectX (`/dev/dxg`), which the Linux drivers in
+  the image cannot use, even if a `/dev/dri` exists there. Leave `GPU_DEVICE` empty; rendering
+  stays in software.
 
 ## Security
 
@@ -375,6 +401,9 @@ account, so the defaults are conservative:
   programs from raising privileges, so neither the console nor Claude Code can become root.
 - **Reduced capabilities.** `NET_RAW`, `MKNOD`, `AUDIT_WRITE`, `SYS_CHROOT` and `SETFCAP` are
   dropped, the default seccomp profile stays on and the process count is capped (`pids_limit`).
+- **No GPU by default.** `GPU_DEVICE` gives the container, and so Claude Code, access to the host's
+  GPU driver in the kernel. Only the one render node is passed through, not the display outputs
+  (`/dev/dri/card*`).
 - **Pinned, verified downloads.** SolidCraft (pinned to `0.62.0`, checked against the release's
   `SHA256SUMS.txt`) and code-server (pinned, checked against the release asset's SHA-256) are
   installed from `.deb` files; no install script is piped into a shell. Creality Print and
@@ -469,6 +498,13 @@ and the plate check from the G-code.
   after updating the container. `cat /etc/claude-code/managed-settings.json` shows the hook.
 - **Port 3001 no longer answers.** The desktop is a tab of the web console now (port 8080).
   Remove `DESKTOP_PORT` from your `.env` and the port line from an older `compose.yml`.
+- **The container does not start after setting `GPU_DEVICE`.** The device does not exist on the host;
+  check the path with `ls -l /dev/dri`. The numbers can change when a GPU is added or removed.
+- **SolidCraft still renders in software with `GPU_DEVICE` set.** The app's user has no access to the
+  render node; the container log then shows a warning about it. With rootless Podman the host's
+  `render` group does not carry over, so the node has to be readable and writable for everyone
+  (`crw-rw-rw-`, the default on Fedora). On an SELinux host also check that
+  `getsebool container_use_dri_devices` says `on`.
 - **Claude does not see the MCP server.** Run `claude mcp list` in `/config/workspace`. "Pending
   approval" means you still have to approve it in Claude Code.
 - **The PDF viewer is listed as "disabled ... defined to run only in code-server for the
