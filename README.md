@@ -67,7 +67,7 @@ Web) with Claude Code, and the SolidCraft desktop as a tab in it. There is no se
 
 1. Open the web console on port 8080. It opens `/config/workspace`, which contains a `.mcp.json`
    registering the `solidcraft` and `review` MCP servers (and `crealityprint` / `bambustudio` /
-   `fem` if you built them in). The SolidCraft desktop opens as a tab; if you closed it, the cube
+   `fem` if you built them in). The SolidCraft desktop opens as a tab; if you closed it, the speech bubble
    in the activity bar on the left brings it back (*Open SolidCraft*).
 2. Open a terminal (``Ctrl+` ``), run `claude` and log in (once; the login is kept in the volume).
 3. Approve the MCP servers when asked. `claude mcp list` shows
@@ -77,7 +77,7 @@ Web) with Claude Code, and the SolidCraft desktop as a tab in it. There is no se
 
 ### SolidCraft panel, steps and review
 
-The cube in the activity bar opens the SolidCraft panel:
+The speech bubble with the cube in the activity bar opens the SolidCraft panel:
 
 - **Steps.** Every command Claude runs in SolidCraft, every slicer run and every stress check
   appears as it happens, green or red, with what was sent and what came back.

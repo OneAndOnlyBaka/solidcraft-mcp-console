@@ -1,6 +1,6 @@
 # Guide: the SolidCraft panel and the `review` server
 
-The web console has a **SolidCraft** entry in the activity bar (the cube on the left). It puts
+The web console has a **SolidCraft** entry in the activity bar (the speech bubble with a cube, on the left). It puts
 the CAD app, what Claude does in it and your judgement of the result into one place:
 
 - **SolidCraft desktop** as a tab next to your files. Open it with *Open SolidCraft* in the panel
@@ -51,7 +51,7 @@ as there is more than one, a **Project** list appears at the top. Steps, picture
 "reviewed earlier" are those of the project chosen there.
 
 - A project that waits for your review is marked "review wanted" in the list, and the number on
-  the cube counts the open reviews. Several can be open at the same time; answer them in any order.
+  its symbol counts the open reviews. Several can be open at the same time; answer them in any order.
 - The panel follows the work by itself, but never moves you away from a review or from feedback
   you are writing. If Claude asks for a review in the same project meanwhile, *Show it* opens it;
   what you wrote is kept and comes back afterwards.

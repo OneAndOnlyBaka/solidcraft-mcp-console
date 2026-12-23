@@ -385,7 +385,9 @@ async function openDesktop() {
   desktopPanel = vscode.window.createWebviewPanel('solidcraft.desktop', text('desktop'),
     { viewColumn: vscode.ViewColumn.One, preserveFocus: true },
     { enableScripts: true, retainContextWhenHidden: true });
-  desktopPanel.iconPath = vscode.Uri.joinPath(context.extensionUri, 'media', 'icon.svg');
+  // an editor tab shows the picture as it is, without the theme's colour
+  const icon = (theme) => vscode.Uri.joinPath(context.extensionUri, 'media', `icon-${theme}.svg`);
+  desktopPanel.iconPath = { light: icon('light'), dark: icon('dark') };
   const n = nonce();
   desktopPanel.webview.html = `<!DOCTYPE html>
 <html><head><meta charset="utf-8">
