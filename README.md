@@ -307,6 +307,38 @@ Commits are made as "SolidCraft Workspace" unless you set `GIT_USER_NAME` and `G
 `.env` before the first start, or run `git config --global user.name "..."` in the web console's
 terminal. `git diff` shows the changes of a `.sc` file as text (`solidcraft-cli textconv`).
 
+### Share skills
+
+Skills you or Claude wrote for this workspace (`.claude/skills/`) can be shared through a Git
+repository, with other people or between your own machines. Create an empty repository, private or
+public, and either set `SKILLS_REPO` in `.env` and recreate the container, or run in the web
+console's terminal:
+
+```bash
+skills-git connect git@github.com:me/my-skills.git   # connect, get the skills in it
+skills-git push snap-fit enclosure                   # share these two skills
+skills-git push                                      # upload changes of the shared ones
+skills-git pull                                      # get the changes of the others
+skills-git status                                    # shared, changed, or only here
+```
+
+Or ask Claude, e.g. *"share the skill snap-fit"*. Good to know:
+
+- **Only what you name is uploaded.** The other skills stay local. Look through a skill first,
+  scripts included: what was pushed once stays in the history.
+- **With `SKILLS_REPO`, the skills in the repository are fetched on every start.** Skills are
+  instructions Claude follows, and scripts it runs. Connect only to a repository you trust.
+- **Private repositories, and every push, need access.** For an SSH address, `skills-git key`
+  creates a key and shows its public half; register it at the Git host as a deploy key of that one
+  repository, with write access if you want to push. The key lies in `solidcraft-config/.ssh`, and
+  Claude Code can use it. The host's own key is accepted on first contact.
+- **Nothing local is overwritten.** If the same skill was changed here and in the repository in
+  the same place, the command stops and says so.
+- `skills-git disconnect` ends the connection; the skills stay. Empty `SKILLS_REPO` as well.
+
+Each skill is one folder with a `SKILL.md` at the top level of the repository. The skills of the
+image, `new-project` and `share-skills`, are left out.
+
 ## Configuration
 
 Copy `.env.example` to `.env` to change any of these. All are optional.
@@ -321,6 +353,7 @@ Copy `.env.example` to `.env` to change any of these. All are optional.
 | `PUID` / `PGID` | `1000` | User and group the apps run as inside the container. |
 | `TZ` | `Etc/UTC` | Timezone. |
 | `GIT_USER_NAME` / `GIT_USER_EMAIL` | `SolidCraft Workspace` / `workspace@localhost` | Author of the commits in the projects' repositories. Applied only while Git in the container has no name set. |
+| `SKILLS_REPO` | *(empty)* | Git repository the workspace's skills are shared through; see [Share skills](#share-skills). |
 | `SOLIDCRAFT_VERSION` | `0.62.0` | SolidCraft release installed at build time (`latest` = newest; newer releases are untested here). The package is checked against the release's `SHA256SUMS.txt`. Rebuild after changing it. |
 | `INSTALL_CREALITY_PRINT` | `false` | Build Creality Print and its MCP server into the image (about 0.5 GB). Rebuild after changing it. |
 | `INSTALL_FEM` | `false` | Build the stress check and warping simulation (Gmsh, NumPy, SciPy) and its MCP server into the image (about 0.3 GB). Rebuild after changing it. |
@@ -466,6 +499,9 @@ solidcraft-mcp-console/
     │   ├── SKILL.md                             #   the rules
     │   ├── template/                            #   .gitignore, .gitattributes and CLAUDE.md of a new project
     │   └── scripts/new_project.sh               #   creates the folder and the repository
+    ├── opt/skills-git/                          # sharing skills through a Git repository
+    │   ├── skills-git                           #   the command
+    │   └── SKILL.md                             #   skill "share-skills", explains it to Claude Code
     ├── defaults/                              # autostart SolidCraft, right-click menu
     ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions, installs the extensions and the panel, puts the guides and the skill into the workspace, Git defaults
     └── custom-services.d/code-server            # runs code-server as a supervised service

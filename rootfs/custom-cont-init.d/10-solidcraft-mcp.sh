@@ -194,6 +194,10 @@ SKILL_DIR="${WORKSPACE_DIR}/.claude/skills/new-project"
 s6-setuidgid abc sh -c 'mkdir -p "$2" && rm -rf "$2" && cp -r "$1" "$2"' \
   sh /opt/project-skill "${SKILL_DIR}" ||
   echo "[solidcraft-mcp-init] WARNING: could not write the skill new-project"
+#    The skill "share-skills" explains the command skills-git the same way.
+s6-setuidgid abc sh -c 'rm -rf "$2" && mkdir -p "$2" && cp "$1" "$2/"' \
+  sh /opt/skills-git/SKILL.md "${WORKSPACE_DIR}/.claude/skills/share-skills" ||
+  echo "[solidcraft-mcp-init] WARNING: could not write the skill share-skills"
 #    Git settings of the user abc (in /config, so they persist). Name and
 #    e-mail are only set if there are none yet: a commit needs them.
 #    diff.sc.textconv makes "git diff" show a SolidCraft design (a ZIP
@@ -205,6 +209,14 @@ if command -v git >/dev/null 2>&1; then
   git_abc --get user.email >/dev/null || git_abc user.email "${GIT_USER_EMAIL:-workspace@localhost}"
   git_abc init.defaultBranch main
   git_abc diff.sc.textconv "solidcraft-cli textconv"
+fi
+
+#    Skills shared through a Git repository (SKILLS_REPO): connect on the first
+#    start, fetch on the later ones. Never uploads, and a repository that
+#    cannot be reached does not keep the container from starting.
+if [ -n "${SKILLS_REPO:-}" ]; then
+  skills-git connect "${SKILLS_REPO}" ||
+    echo "[solidcraft-mcp-init] WARNING: the shared skills were not updated, see above"
 fi
 
 # 7. The desktop's autostart file is copied into the volume once, on the first

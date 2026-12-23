@@ -51,6 +51,8 @@ services:
       # repositories; only used while Git in the container has none set.
       GIT_USER_NAME: "${GIT_USER_NAME:-SolidCraft Workspace}"
       GIT_USER_EMAIL: "${GIT_USER_EMAIL:-workspace@localhost}"
+      # Git repository the workspace's Claude Code skills are shared through.
+      SKILLS_REPO: "${SKILLS_REPO:-}"
     ports:
       # The one address of the suite: the Claude Code web console (code-server).
       # The SolidCraft desktop is a tab in it, reached through the console's

@@ -1,0 +1,187 @@
+#!/bin/bash
+# Shares the Claude Code skills of the workspace through a Git repository.
+# The folder .claude/skills itself is the repository's work tree. Nothing is
+# uploaded that was not named in a "push" before, and no command here deletes
+# or overwrites a local skill: where local and shared state differ, it stops.
+set -u
+
+SKILLS_DIR="${SKILLS_DIR:-/config/workspace/.claude/skills}"
+SSH_KEY="${HOME_DIR:-/config}/.ssh/skills-git"
+IMAGE_SKILLS="new-project share-skills"   # come with the image, never shared
+
+say() { echo "[skills-git] $*"; }
+die() { echo "[skills-git] ERROR: $*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Share the skills in /config/workspace/.claude/skills through a Git repository.
+
+  skills-git connect URL          connect the folder to a repository, get its skills
+  skills-git status               which skills are shared, changed, or only here
+  skills-git push [-m TEXT] NAME...  share these skills (or their changes)
+  skills-git push [-m TEXT]       upload the changes of all skills shared already
+  skills-git pull                 get the changes of the others
+  skills-git key                  show the SSH key to register at the Git host
+  skills-git disconnect           end the connection; the skills stay
+EOF
+}
+
+# The skills belong to abc; root (podman exec) must not leave files behind.
+if [ "$(id -u)" = 0 ]; then
+  exec env HOME=/config s6-setuidgid abc "$0" "$@"
+fi
+
+# Never wait for input: a start of the container must not hang on a prompt.
+export GIT_TERMINAL_PROMPT=0
+SSH_CMD="ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new"
+[ -f "${SSH_KEY}" ] && SSH_CMD="${SSH_CMD} -i ${SSH_KEY}"
+export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-${SSH_CMD}}"
+
+g() { git -C "${SKILLS_DIR}" "$@"; }
+net() { timeout 60 git -C "${SKILLS_DIR}" "$@"; }
+# A URL without the user:token part, for messages.
+clean() { printf '%s' "$1" | sed -E 's#(://)[^/@]*@#\1#'; }
+connected() { [ -d "${SKILLS_DIR}/.git" ] && g remote get-url origin >/dev/null 2>&1; }
+need_connection() { connected || die "not connected to a repository yet: skills-git connect URL"; }
+branch() { g symbolic-ref --short HEAD; }
+has_commit() { g rev-parse -q --verify HEAD >/dev/null; }
+is_image_skill() { case " ${IMAGE_SKILLS} " in *" $1 "*) return 0 ;; esac; return 1; }
+shared() { g ls-files -z | tr '\0' '\n' | grep / | cut -d/ -f1 | sort -u; }
+
+access_help() {
+  say "No access to the repository, or it does not exist. For a private one:"
+  say "  git@host:user/repo.git   run 'skills-git key' and register the key at the host"
+  say "  https://...              store a token with Git's credential helper"
+}
+
+# Take over what the others have pushed. Git refuses by itself if that would
+# overwrite uncommitted changes or a local skill of the same name.
+integrate() {
+  local b; b="$(branch)"
+  g rev-parse -q --verify "origin/${b}" >/dev/null || return 0
+  if ! g merge -q --no-edit "origin/${b}"; then
+    g merge --abort 2>/dev/null
+    say "Local and shared skills differ in the places listed above. Nothing was changed."
+    return 1
+  fi
+}
+
+cmd_connect() {
+  local url="${1:-}" b old
+  [ -n "${url}" ] || die "usage: skills-git connect URL"
+  case "${url}" in -*|ext::*) die "not a repository URL" ;; esac
+  if connected; then
+    old="$(g remote get-url origin)"
+    [ "${old}" = "${url}" ] ||
+      die "already connected to $(clean "${old}"). Run 'skills-git disconnect' first."
+    cmd_pull; return
+  fi
+  [ -e "${SKILLS_DIR}/.git" ] && die "${SKILLS_DIR} is a Git repository of its own already"
+  mkdir -p "${SKILLS_DIR}"
+  # Ask the repository before anything is set up
+  local head
+  if ! head="$(timeout 60 git ls-remote --symref -- "${url}" HEAD)"; then access_help; return 1; fi
+  b="$(printf '%s\n' "${head}" | sed -n 's#^ref: refs/heads/\(.*\)\tHEAD$#\1#p')"
+  b="${b:-main}"
+  g init -q -b "${b}" && g remote add origin "${url}" || return 1
+  { for s in ${IMAGE_SKILLS}; do echo "/${s}/"; done
+    printf '%s\n' '__pycache__/' '*.pyc' '.env' '.env.*' '*.pem' '*.key'; } >> "${SKILLS_DIR}/.git/info/exclude"
+  if ! net fetch -q origin; then rm -rf "${SKILLS_DIR}/.git"; access_help; return 1; fi
+  if g rev-parse -q --verify "origin/${b}" >/dev/null; then
+    # Take the history, then write only the files that do not exist here. A
+    # local file that differs stays and shows up as a change.
+    g reset -q "origin/${b}" && g checkout-index -a -q 2>/dev/null
+    g branch -q --set-upstream-to="origin/${b}"
+  fi
+  say "connected to $(clean "${url}")"
+  cmd_status
+}
+
+cmd_pull() {
+  need_connection
+  net fetch -q origin || { access_help; return 1; }
+  integrate || return 1
+  say "skills are up to date with the repository"
+}
+
+cmd_push() {
+  need_connection
+  local msg="" s; local -a names=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -m) [ $# -ge 2 ] || die "-m needs a text"; msg="$2"; shift 2 ;;
+      -*) die "unknown option $1" ;;
+      *) names+=("${1%/}"); shift ;;
+    esac
+  done
+  if [ ${#names[@]} -eq 0 ]; then
+    mapfile -t names < <(shared)
+    [ ${#names[@]} -gt 0 ] || die "no skill is shared yet. Name the ones to share: skills-git push NAME..."
+  else
+    for s in "${names[@]}"; do
+      case "${s}" in ""|.*|*/*) die "not a skill name: ${s}" ;; esac
+      is_image_skill "${s}" && die "${s} comes with the image and is not shared"
+      [ -f "${SKILLS_DIR}/${s}/SKILL.md" ] || die "no skill ${s} (${s}/SKILL.md is missing)"
+    done
+  fi
+  net fetch -q origin || { access_help; return 1; }
+  g add -A -- "${names[@]}" || return 1
+  if ! g diff --cached --quiet -- "${names[@]}"; then
+    say "sharing:"
+    g diff --cached --name-status -- "${names[@]}"
+    g commit -q -m "${msg:-Update skills: ${names[*]}}" -- "${names[@]}" || return 1
+  fi
+  has_commit || die "nothing to share"
+  if ! integrate; then
+    say "The commit is kept here but not uploaded. Merge by hand in ${SKILLS_DIR}, then push again."
+    return 1
+  fi
+  net push -q -u origin "$(branch)" || { say "Upload failed; the commit is kept here."; access_help; return 1; }
+  say "uploaded to $(clean "$(g remote get-url origin)")"
+}
+
+cmd_status() {
+  need_connection
+  local s d tracked b; b="$(branch)"; tracked="$(shared)"
+  say "repository: $(clean "$(g remote get-url origin)") (${b})"
+  for d in "${SKILLS_DIR}"/*/; do
+    [ -f "${d}SKILL.md" ] || continue
+    s="$(basename "${d}")"
+    if is_image_skill "${s}"; then echo "  ${s}: comes with the image"
+    elif ! printf '%s\n' "${tracked}" | grep -qxF -- "${s}"; then echo "  ${s}: only here"
+    elif [ -n "$(g status --porcelain -- "${s}")" ]; then echo "  ${s}: shared, with changes that are not uploaded"
+    else echo "  ${s}: shared"; fi
+  done
+  if g rev-parse -q --verify "origin/${b}" >/dev/null && has_commit; then
+    echo "  commits to upload: $(g rev-list --count "origin/${b}..HEAD"), to get: $(g rev-list --count "HEAD..origin/${b}") (as of the last pull)"
+  fi
+}
+
+cmd_key() {
+  if [ ! -f "${SSH_KEY}" ]; then
+    (umask 077; mkdir -p "$(dirname "${SSH_KEY}")") &&
+      ssh-keygen -q -t ed25519 -N "" -C "solidcraft-skills" -f "${SSH_KEY}" || return 1
+  fi
+  say "register this public key at the Git host (as a deploy key of the one repository, with write access to push):"
+  cat "${SSH_KEY}.pub"
+}
+
+cmd_disconnect() {
+  need_connection
+  # The history may hold commits that were never uploaded: moved, not deleted
+  local to; to="$(dirname "${SKILLS_DIR}")/skills-git-old-$(date +%Y%m%d-%H%M%S)"
+  mv "${SKILLS_DIR}/.git" "${to}" || return 1
+  say "disconnected; the skills stay. The Git history is in ${to}"
+}
+
+CMD="${1:-help}"; [ $# -gt 0 ] && shift
+case "${CMD}" in
+  connect) cmd_connect "$@" ;;
+  status) cmd_status ;;
+  push) cmd_push "$@" ;;
+  pull) cmd_pull ;;
+  key) cmd_key ;;
+  disconnect) cmd_disconnect ;;
+  help|-h|--help) usage ;;
+  *) usage; exit 2 ;;
+esac

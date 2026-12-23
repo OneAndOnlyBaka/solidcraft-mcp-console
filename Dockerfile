@@ -227,7 +227,8 @@ RUN \
 
 # ---------------------------------------------------------------------------
 # Desktop defaults (autostart SolidCraft, right-click menu), the slicer and
-# stress-check MCP servers, the project skill and the s6-overlay hooks provided by the linuxserver base image.
+# stress-check MCP servers, the project skill, the sharing
+# of skills and the s6-overlay hooks provided by the linuxserver base image.
 # Menu entries of slicers that were left out are removed.
 # Carriage returns are stripped from the copied files: a checkout with CRLF
 # line endings (Git for Windows without this repository's .gitattributes, a
@@ -243,9 +244,11 @@ RUN sed -i 's/\r$//' \
     /defaults/autostart /defaults/autostart_wayland /defaults/menu.xml /defaults/menu_wayland.xml \
     /opt/slicer-mcp/* /opt/fem-mcp/* /opt/python-tools/* \
     /opt/project-skill/SKILL.md /opt/project-skill/template/* /opt/project-skill/scripts/* \
+    /opt/skills-git/* \
     /opt/review-mcp/* /opt/solidcraft-panel/*.py /opt/solidcraft-panel/extension/*.* \
     /opt/solidcraft-panel/extension/media/* && \
-  chmod +x /custom-cont-init.d/*.sh /custom-services.d/* && \
+  chmod +x /custom-cont-init.d/*.sh /custom-services.d/* /opt/skills-git/skills-git && \
+  ln -s /opt/skills-git/skills-git /usr/local/bin/skills-git && \
   for name in crealityprint bambustudio; do \
     [ -d "/opt/${name}" ] || sed -i "\\#/usr/local/bin/${name}<#d" /defaults/menu.xml /defaults/menu_wayland.xml; \
   done
