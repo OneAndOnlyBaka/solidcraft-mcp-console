@@ -322,6 +322,21 @@ skills-git pull                                      # get the changes of the ot
 skills-git status                                    # shared, changed, or only here
 ```
 
+To try out a change without touching what the others get, use a branch:
+
+```bash
+skills-git branch                    # list the branches
+skills-git branch thinner-clips      # create it (edits come along), or change to it
+skills-git push                      # upload the changes to this branch
+skills-git branch main               # back again
+skills-git merge thinner-clips       # take the changes over, then skills-git push
+```
+
+The folder always holds the skills of the active branch, and Claude uses those; start a new Claude
+session after changing it. The branch stays active across restarts of the container. Skills that
+are not shared are the same on every branch. Instead of `merge` you can open a pull request at the
+Git host. Delete a branch there as well.
+
 Or ask Claude, e.g. *"share the skill snap-fit"*. Good to know:
 
 - **Only what you name is uploaded.** The other skills stay local. Look through a skill first,

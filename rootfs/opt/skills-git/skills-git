@@ -1,8 +1,9 @@
 #!/bin/bash
 # Shares the Claude Code skills of the workspace through a Git repository.
 # The folder .claude/skills itself is the repository's work tree. Nothing is
-# uploaded that was not named in a "push" before, and no command here deletes
-# or overwrites a local skill: where local and shared state differ, it stops.
+# uploaded that was not named in a "push" before, and no command here loses
+# a local change: where local and shared state differ, it stops. Changing the
+# branch swaps the shared skills in the folder; the others stay in Git.
 set -u
 
 SKILLS_DIR="${SKILLS_DIR:-/config/workspace/.claude/skills}"
@@ -21,6 +22,9 @@ Share the skills in /config/workspace/.claude/skills through a Git repository.
   skills-git push [-m TEXT] NAME...  share these skills (or their changes)
   skills-git push [-m TEXT]       upload the changes of all skills shared already
   skills-git pull                 get the changes of the others
+  skills-git branch               list the branches
+  skills-git branch NAME          change to a branch; a new one starts from here
+  skills-git merge NAME           take a branch's changes into the current one
   skills-git key                  show the SSH key to register at the Git host
   skills-git disconnect           end the connection; the skills stay
 EOF
@@ -86,7 +90,7 @@ cmd_connect() {
   g init -q -b "${b}" && g remote add origin "${url}" || return 1
   { for s in ${IMAGE_SKILLS}; do echo "/${s}/"; done
     printf '%s\n' '__pycache__/' '*.pyc' '.env' '.env.*' '*.pem' '*.key'; } >> "${SKILLS_DIR}/.git/info/exclude"
-  if ! net fetch -q origin; then rm -rf "${SKILLS_DIR}/.git"; access_help; return 1; fi
+  if ! net fetch -q --prune origin; then rm -rf "${SKILLS_DIR}/.git"; access_help; return 1; fi
   if g rev-parse -q --verify "origin/${b}" >/dev/null; then
     # Take the history, then write only the files that do not exist here. A
     # local file that differs stays and shows up as a change.
@@ -99,9 +103,79 @@ cmd_connect() {
 
 cmd_pull() {
   need_connection
-  net fetch -q origin || { access_help; return 1; }
+  net fetch -q --prune origin || { access_help; return 1; }
   integrate || return 1
-  say "skills are up to date with the repository"
+  if g rev-parse -q --verify "refs/remotes/origin/$(branch)" >/dev/null; then
+    say "skills are up to date with branch $(branch) of the repository"
+  else
+    say "branch $(branch) is not in the repository (not uploaded yet, or deleted there)"
+  fi
+}
+
+# Changing or merging branches rewrites shared skills in the folder, so
+# everything has to be committed first.
+need_clean() {
+  local changed; changed="$(g status --porcelain --untracked-files=no)"
+  [ -z "${changed}" ] && return 0
+  echo "${changed}"
+  die "these changes are not uploaded yet. Share them first (skills-git push), or undo them."
+}
+
+cmd_branch() {
+  need_connection
+  local name="${1:-}" b; b="$(branch)"
+  if [ -z "${name}" ]; then
+    net fetch -q --prune origin || say "repository not reachable, showing the last known state"
+    { g for-each-ref --format='%(refname:lstrip=2)' refs/heads
+      g for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin; } | grep -vx HEAD | sort -u |
+      while read -r name; do
+        [ "${name}" = "${b}" ] && printf '* ' || printf '  '
+        g rev-parse -q --verify "refs/remotes/origin/${name}" >/dev/null &&
+          echo "${name}" || echo "${name} (only here)"
+      done
+    return 0
+  fi
+  case "${name}" in -*|HEAD|origin/*) die "not a branch name: ${name}" ;; esac
+  git check-ref-format "refs/heads/${name}" || die "not a branch name: ${name}"
+  has_commit || die "share a skill first, then create branches"
+  [ "${name}" = "${b}" ] && { say "already on branch ${name}"; return 0; }
+  net fetch -q --prune origin || { access_help; return 1; }
+  if g rev-parse -q --verify "refs/heads/${name}" >/dev/null; then
+    need_clean
+    g checkout -q --no-overwrite-ignore "${name}" -- || return 1
+    say "changed to branch ${name}"
+    integrate
+  elif g rev-parse -q --verify "refs/remotes/origin/${name}" >/dev/null; then
+    need_clean
+    g checkout -q --no-overwrite-ignore -b "${name}" --track "origin/${name}" || return 1
+    say "changed to branch ${name}"
+  else
+    # Nothing in the folder changes; edits not uploaded yet come along
+    g checkout -q --no-track -b "${name}" || return 1
+    say "created branch ${name} from ${b}; it is only here until the next push"
+  fi
+}
+
+cmd_merge() {
+  need_connection
+  local name="${1:-}" b ref="" r; b="$(branch)"
+  [ -n "${name}" ] || die "usage: skills-git merge NAME"
+  [ "${name}" != "${b}" ] || die "${name} is the current branch"
+  need_clean
+  net fetch -q --prune origin || { access_help; return 1; }
+  integrate || return 1
+  # The branch as it is here and as it is in the repository: both, if both exist
+  for r in "refs/heads/${name}" "refs/remotes/origin/${name}"; do
+    g rev-parse -q --verify "${r}" >/dev/null || continue
+    ref="${r}"
+    if ! g merge -q -m "Merge branch ${name} into ${b}" "${r}"; then
+      g merge --abort 2>/dev/null
+      say "The branches differ in the places listed above. ${name} was not merged completely."
+      return 1
+    fi
+  done
+  [ -n "${ref}" ] || die "no branch ${name}; 'skills-git branch' lists them"
+  say "merged ${name} into ${b}; upload it with 'skills-git push'"
 }
 
 cmd_push() {
@@ -124,7 +198,7 @@ cmd_push() {
       [ -f "${SKILLS_DIR}/${s}/SKILL.md" ] || die "no skill ${s} (${s}/SKILL.md is missing)"
     done
   fi
-  net fetch -q origin || { access_help; return 1; }
+  net fetch -q --prune origin || { access_help; return 1; }
   g add -A -- "${names[@]}" || return 1
   if ! g diff --cached --quiet -- "${names[@]}"; then
     say "sharing:"
@@ -137,7 +211,7 @@ cmd_push() {
     return 1
   fi
   net push -q -u origin "$(branch)" || { say "Upload failed; the commit is kept here."; access_help; return 1; }
-  say "uploaded to $(clean "$(g remote get-url origin)")"
+  say "uploaded to $(clean "$(g remote get-url origin)"), branch $(branch)"
 }
 
 cmd_status() {
@@ -154,6 +228,8 @@ cmd_status() {
   done
   if g rev-parse -q --verify "origin/${b}" >/dev/null && has_commit; then
     echo "  commits to upload: $(g rev-list --count "origin/${b}..HEAD"), to get: $(g rev-list --count "HEAD..origin/${b}") (as of the last pull)"
+  elif has_commit; then
+    echo "  branch ${b} is only here"
   fi
 }
 
@@ -180,6 +256,8 @@ case "${CMD}" in
   status) cmd_status ;;
   push) cmd_push "$@" ;;
   pull) cmd_pull ;;
+  branch) cmd_branch "$@" ;;
+  merge) cmd_merge "$@" ;;
   key) cmd_key ;;
   disconnect) cmd_disconnect ;;
   help|-h|--help) usage ;;
