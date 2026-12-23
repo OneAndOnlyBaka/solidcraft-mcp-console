@@ -20,7 +20,7 @@ __pycache__/
 *.pyc
 venv/
 
-# Secrets, Claude Code, editors, system
+# Secrets, AI assistants, editors, system
 .env
 .claude/settings.local.json
 .vscode/

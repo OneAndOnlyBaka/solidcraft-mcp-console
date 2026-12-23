@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Makes the skills, agents and instructions of the workspace available to every AI.
+
+They are kept once, in /config/workspace/.agents:
+
+  skills/<name>/SKILL.md   read there by Copilot and the VS Code chat; Claude
+                           Code gets them through the link .claude/skills
+  agents/<name>.md         written to .claude/agents and .github/agents
+  instructions/<name>.md   written to .claude/rules and .github/instructions
+
+Only files this command wrote itself are changed or removed. A file of the same
+name that the user made, or one of ours that was edited since, stays as it is
+and is reported. Runs at every start of the container and after skills-git.
+"""
+import filecmp
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import time
+
+WORKSPACE = os.environ.get("SOLIDCRAFT_WORKSPACE", "/config/workspace")
+HOME = os.environ.get("HOME_DIR", "/config")
+STATE = os.path.join(HOME, ".local", "state", "ai-sync.json")
+SOURCE = os.path.join(WORKSPACE, ".agents")
+KINDS = ("skills", "agents", "instructions")
+IMAGE_SKILLS = ("new-project", "share-skills")      # written anew at every start
+
+
+def say(text):
+    print("[ai-sync] " + text)
+
+
+def digest(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def read(path):
+    with open(path, encoding="utf-8") as source:
+        return source.read().replace("\r\n", "\n")
+
+
+# ---------------------------------------------------------------------------
+# .claude/skills, where the skills were before other AIs were supported
+# ---------------------------------------------------------------------------
+def same(one, two):
+    """Are two files or folders alike?"""
+    if os.path.isdir(one) and os.path.isdir(two):
+        names = set(os.listdir(one)) | set(os.listdir(two))
+        return all(os.path.exists(os.path.join(one, n)) and os.path.exists(os.path.join(two, n))
+                   and same(os.path.join(one, n), os.path.join(two, n)) for n in names)
+    return os.path.isfile(one) and os.path.isfile(two) and filecmp.cmp(one, two, shallow=False)
+
+
+def move_skills():
+    old = os.path.join(WORKSPACE, ".claude", "skills")
+    new = os.path.join(SOURCE, "skills")
+    if os.path.isdir(old) and not os.path.islink(old):
+        backup = os.path.join(HOME, "backup", "claude-skills-" + time.strftime("%Y%m%d-%H%M%S"))
+        shutil.copytree(old, backup, symlinks=True)
+        os.makedirs(new, exist_ok=True)
+        left = []
+        for name in sorted(os.listdir(old)):
+            here, there = os.path.join(old, name), os.path.join(new, name)
+            if not os.path.lexists(there):
+                os.rename(here, there)
+            elif name in IMAGE_SKILLS or same(here, there):
+                shutil.rmtree(here) if os.path.isdir(here) and not os.path.islink(here) else os.remove(here)
+            else:
+                left.append(name)
+        if left:
+            say("WARNING: these differ in .claude/skills and .agents/skills and were left in both: " + ", ".join(left))
+            say("Keep one of each and run ai-sync again; until then Claude Code sees only .claude/skills")
+            return
+        os.rmdir(old)
+        say("moved .claude/skills to .agents/skills (copy of the old folder: %s)" % backup)
+    os.makedirs(new, exist_ok=True)
+    os.makedirs(os.path.dirname(old), exist_ok=True)
+    if not os.path.lexists(old):
+        os.symlink(os.path.join("..", ".agents", "skills"), old)
+
+
+# ---------------------------------------------------------------------------
+# Agents and instructions, which each AI wants in a folder and form of its own
+# ---------------------------------------------------------------------------
+def parse(text):
+    """Front matter as {key: its lines as they are}, and the text below it."""
+    match = re.match(r"---\n(.*?)\n---[ \t]*(?:\n|$)", text, re.S)
+    if not match:
+        return {}, text
+    fields, key = {}, None
+    for line in match.group(1).split("\n"):
+        start = re.match(r"([A-Za-z_][\w-]*):", line)
+        if start:
+            key = start.group(1)
+            fields[key] = [line]
+        elif key:
+            fields[key].append(line)
+    return fields, text[match.end():]
+
+
+def value(fields, key):
+    """A field written on one line, without its quotes."""
+    if key not in fields:
+        return ""
+    return fields[key][0].split(":", 1)[1].strip().strip("\"'")
+
+
+def block(fields, key):
+    """The lines below `claude:` or `copilot:`, one level further out."""
+    lines = [line for line in fields.get(key, [])[1:] if line.strip()]
+    if not lines:
+        return []
+    depth = min(len(line) - len(line.lstrip()) for line in lines)
+    return [line[depth:] for line in lines]
+
+
+def written(head, name, body):
+    note = "<!-- Made by ai-sync from .agents/%s. Edit that file, not this one. -->" % name
+    return "\n".join(["---"] + head + ["---", note, "", body.strip("\n"), ""])
+
+
+def agent_files(name, text):
+    fields, body = parse(text)
+    if not value(fields, "description") and len(fields.get("description", [])) < 2:
+        raise ValueError("it has no description")
+    common = []
+    for key, lines in fields.items():
+        if key not in ("claude", "copilot"):
+            common.extend(lines)
+    if "name" not in fields:
+        common.insert(0, "name: " + name)
+    source = "agents/%s.md" % name
+    files = {}
+    for ai, target in (("claude", ".claude/agents/%s.md"), ("copilot", ".github/agents/%s.agent.md")):
+        if value(fields, ai).lower() != "false":
+            files[target % name] = written(common + block(fields, ai), source, body)
+    return files
+
+
+def instruction_files(name, text):
+    fields, body = parse(text)
+    pattern = value(fields, "applyTo") or "**"
+    about = fields.get("description", [])
+    source = "instructions/%s.md" % name
+    claude = list(about)
+    if pattern != "**":
+        claude += ["paths:"] + ["  - " + json.dumps(part.strip()) for part in split_pattern(pattern)]
+    if claude:
+        rule = written(claude, source, body)
+    else:
+        rule = written([], source, body).split("---\n", 2)[2]
+    return {".claude/rules/%s.md" % name: rule,
+            ".github/instructions/%s.instructions.md" % name:
+                written(list(about) + ["applyTo: " + json.dumps(pattern)], source, body)}
+
+
+def split_pattern(pattern):
+    """At the commas, but not at those in {a,b}."""
+    return [part for part in re.split(r",(?![^{]*\})", pattern) if part.strip()]
+
+
+def wanted_files():
+    files, broken = {}, []
+    for kind, make in (("agents", agent_files), ("instructions", instruction_files)):
+        folder = os.path.join(SOURCE, kind)
+        for entry in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+            name, extension = os.path.splitext(entry)
+            if extension != ".md" or name.upper() == "README" or name.startswith("."):
+                continue
+            try:
+                files.update(make(name, read(os.path.join(folder, entry))))
+            except (OSError, ValueError) as error:
+                broken.append("%s/%s" % (kind, name))
+                say("WARNING: %s/%s was left out: %s" % (kind, entry, error))
+    return files, broken
+
+
+def write_files():
+    try:
+        with open(STATE, encoding="utf-8") as source:
+            ours = json.load(source)
+    except (OSError, ValueError):
+        ours = {}
+    files, broken = wanted_files()
+    now = {}
+    for path in sorted(set(files) | set(ours)):
+        full = os.path.join(WORKSPACE, path)
+        text = files.get(path)
+        try:
+            there = read(full) if os.path.lexists(full) else None
+        except (OSError, ValueError):
+            there = ""                      # not ours in any case
+        if there is not None and there != text and digest(there) != ours.get(path):
+            if path in ours:
+                now[path] = ours[path]      # ours once: keep reporting it
+                say("WARNING: %s was edited by hand and stays. Move the change to its source in .agents, "
+                    "then delete the file and run ai-sync" % path)
+            else:
+                say("WARNING: %s is a file of your own and stays; .agents has another one of that name" % path)
+            continue
+        if text is None:
+            if any(path_belongs(path, item) for item in broken):
+                now[path] = ours[path]      # the source only cannot be read right now
+            elif there is not None:
+                os.remove(full)
+            continue
+        if there != text:
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full + ".new", "w", encoding="utf-8") as target:
+                target.write(text)
+            os.replace(full + ".new", full)
+        now[path] = digest(text)
+    if now != ours:
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        with open(STATE + ".new", "w", encoding="utf-8") as target:
+            json.dump(now, target, indent=1)
+        os.replace(STATE + ".new", STATE)
+
+
+def path_belongs(path, item):
+    kind, name = item.split("/", 1)
+    return os.path.basename(path).split(".")[0] == name.split(".")[0] and (
+        ("agents" in path) == (kind == "agents"))
+
+
+def main():
+    if len(sys.argv) > 1:
+        print(__doc__.strip())
+        return 0 if sys.argv[1] in ("-h", "--help", "help") else 2
+    if os.getuid() == 0:                    # podman exec: the files belong to abc
+        os.execvp("s6-setuidgid", ["s6-setuidgid", "abc", os.path.realpath(__file__)])
+    for kind in KINDS:
+        os.makedirs(os.path.join(SOURCE, kind), exist_ok=True)
+    move_skills()
+    write_files()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

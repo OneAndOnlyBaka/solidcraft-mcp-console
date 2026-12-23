@@ -6,14 +6,21 @@
   const vscode = acquireVsCodeApi();
   const app = document.getElementById('app');
   const MAX_SIDE = 1400;   // long side of the saved picture, in pixels
-  const COLORS = { red: '#e5241d', yellow: '#f5c400', green: '#22a559' };
+  // The names go to the AI with each mark, so they are plain English words.
+  const COLORS = { red: '#e5241d', orange: '#ff8a00', yellow: '#f5c400', green: '#22a559',
+    blue: '#1f6feb', purple: '#a63de0', black: '#111111', white: '#ffffff' };
+  const DARK_DIGIT = ['orange', 'yellow', 'white'];   // too light for a white number
+  // a label's text stands on white: a darker shade where the colour is too light
+  const ON_WHITE = { orange: '#a34e00', yellow: '#7a6200', white: '#444444' };
 
   const TEXT = {
     en: { ellipse: 'Circle', pen: 'Freehand', arrow: 'Arrow', label: 'Label', undo: 'Undo', clear: 'Clear',
       save: 'Done', cancel: 'Cancel', labelHint: 'What is wrong here?', ok: 'OK',
+      colors: { red: 'Red', orange: 'Orange', yellow: 'Yellow', green: 'Green', blue: 'Blue', purple: 'Purple', black: 'Black', white: 'White' },
       hint: 'Drag to draw. Label: click the spot, then type. Arrow: drag from the note towards the spot.' },
     de: { ellipse: 'Kreis', pen: 'Freihand', arrow: 'Pfeil', label: 'Marke', undo: 'Rückgängig', clear: 'Alles löschen',
       save: 'Fertig', cancel: 'Abbrechen', labelHint: 'Was stimmt hier nicht?', ok: 'OK',
+      colors: { red: 'Rot', orange: 'Orange', yellow: 'Gelb', green: 'Grün', blue: 'Blau', purple: 'Violett', black: 'Schwarz', white: 'Weiß' },
       hint: 'Ziehen zum Zeichnen. Marke: Stelle anklicken, dann Text eingeben. Pfeil: von außen zur Stelle ziehen.' },
   };
 
@@ -81,7 +88,7 @@
       g.font = `bold ${size}px sans-serif`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
-      g.fillStyle = shape.color === 'yellow' ? '#000' : '#fff';
+      g.fillStyle = DARK_DIGIT.includes(shape.color) ? '#000' : '#fff';
       g.fillText(String(shape.n), s(shape.x), s(shape.y) + size * 0.05);
       if (shape.text) {
         g.font = `600 ${size}px sans-serif`;
@@ -92,7 +99,7 @@
         const x = left ? s(shape.x) - radius * 1.5 - textWidth - size * 0.5 : s(shape.x) + radius * 1.5;
         g.fillStyle = 'rgba(255,255,255,0.92)';
         g.fillRect(x - size * 0.25, s(shape.y) - size * 0.75, textWidth + size * 0.5, size * 1.5);
-        g.fillStyle = COLORS[shape.color] === COLORS.yellow ? '#7a6200' : COLORS[shape.color];
+        g.fillStyle = ON_WHITE[shape.color] || COLORS[shape.color];
         g.fillText(shape.text, x, s(shape.y) + size * 0.05);
       }
     }
@@ -166,7 +173,7 @@
     redraw();
   }
 
-  // One entry per shape, for Claude to read next to the picture: where it is
+  // One entry per shape, for the AI to read next to the picture: where it is
   // (fractions of width and height from the top left) and what it says.
   function marks() {
     const w = image.naturalWidth, h = image.naturalHeight;
@@ -207,7 +214,7 @@
     const paintWith = (name) => { color = name; for (const [key, b] of Object.entries(colorButtons)) b.classList.toggle('on', key === name); };
     for (const name of ['ellipse', 'arrow', 'label', 'pen']) toolButtons[name] = el('button', { onclick: () => pick(name) }, t[name]);
     for (const name of Object.keys(COLORS)) {
-      colorButtons[name] = el('button', { class: 'color', title: name, onclick: () => paintWith(name) });
+      colorButtons[name] = el('button', { class: 'color', title: t.colors[name], 'aria-label': t.colors[name], onclick: () => paintWith(name) });
       colorButtons[name].style.background = COLORS[name];
     }
     canvas = el('canvas', { width: image.naturalWidth, height: image.naturalHeight,

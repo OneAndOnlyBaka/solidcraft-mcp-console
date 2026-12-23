@@ -5,7 +5,7 @@ Answers two questions about a part before you print it:
 - **Does it hold the load, and how far does it bend?** (`analyze_part`)
 - **Will it warp, lift off the bed or split between layers?** (`simulate_warping`)
 
-You do not call the tools yourself. Ask Claude in plain words; it exports the part, picks the tool
+You do not call the tools yourself. Ask the AI in plain words; it exports the part, picks the tool
 and explains the result. This guide shows what to tell it and how to read the answer.
 
 ## Before you start
@@ -17,13 +17,13 @@ and explains the result. This guide shows what to tell it and how to read the an
 
 ## Does the part hold?
 
-Tell Claude four things: what holds the part, where which force acts, the material, and how the
+Tell the AI four things: what holds the part, where which force acts, the material, and how the
 part is printed.
 
 > Export the bracket as STEP and check whether it holds 40 N pulling down on the front edge. The
 > back is screwed to the wall. PETG, printed standing on its base.
 
-10 N is the weight of about 1 kg. Claude then:
+10 N is the weight of about 1 kg. The AI then:
 
 1. exports the part as **STEP** (one solid body; an STL does not work here),
 2. looks up the faces with `list_faces`,
@@ -58,7 +58,7 @@ high; the bending is exaggerated), `result.json`, and `result.vtk` for ParaView.
 
 ## Will it warp?
 
-Tell Claude the material and the bed and chamber temperature.
+Tell the AI the material and the bed and chamber temperature.
 
 > Check the housing STL for warping: ABS, bed 100 °C, chamber 60 °C.
 
@@ -110,7 +110,7 @@ Comparing two new variants without a reference? Then give both the same `cell_mm
 | `simulate_warping` | `model` (STL or STEP) | `material`, `bed_temp_c`, `chamber_temp_c`, `cell_mm`, `bands`, `supports`, `reference_held`, `reference_lifted` |
 
 Units are mm, N, MPa and °C. Built-in materials: PLA, PETG, ABS, ASA, PC, PA12, PA-CF, PETG-CF,
-PLA-CF, TPU-95A, with typical values. For anything that matters, give Claude the values from your
+PLA-CF, TPU-95A, with typical values. For anything that matters, give the AI the values from your
 filament's data sheet.
 
 ## When something goes wrong

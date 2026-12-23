@@ -1,8 +1,8 @@
 # SolidCraft (on the linuxserver.io Selkies base) + its built-in MCP server
 # + optionally the Creality Print and Bambu Studio slicers, each with a small
 #   MCP server around its console mode
-# + a web console (code-server / VS Code Web) with the Claude Code extension
-# pre-installed and wired up to the running SolidCraft app.
+# + a web console (code-server / VS Code Web) with AI assistants wired up to the
+# running SolidCraft app: Claude Code, GitHub Copilot and models from Ollama.
 #
 # Base:      https://github.com/linuxserver/docker-baseimage-selkies
 # SolidCraft: https://github.com/tangency-labs/solidcraft
@@ -36,6 +36,13 @@ ARG BAMBU_STUDIO_SHA256=7a94fed5e851157dd6ec18877a7657dd6d6407284c592736d3144555
 # Stress check (FEM) of a part, with its own MCP server: optional, off by
 # default. "true" adds Gmsh, NumPy and SciPy from Debian (about 0.3 GB).
 ARG INSTALL_FEM=false
+# Ollama's extension for the VS Code chat, used when OLLAMA_URL is set. It is
+# not in the Open VSX registry, so it comes from its GitHub release, checked
+# against the SHA-256 digest GitHub records for it:
+#   gh api repos/ollama/ollama-vscode/releases/latest \
+#     --jq '.tag_name, (.assets[] | .name, .digest)'
+ARG OLLAMA_VSCODE_VERSION=0.0.14
+ARG OLLAMA_VSCODE_SHA256=a811fd4b6d68b6aa6dbbf12dd0af6c75f3530789b461001add17cdb7ed1e5262
 
 # Since 0.62 the app only opens its control channel when asked to. Without
 # it `solidcraft-cli mcp` silently runs headless and the window stays empty.
@@ -89,8 +96,8 @@ RUN \
   rm -rf /var/lib/apt/lists/* /var/tmp/* /tmp/*
 
 # ---------------------------------------------------------------------------
-# code-server: VS Code in the browser, used as the web console for Claude
-# Code (there is no official standalone "Claude web console" image).
+# code-server: VS Code in the browser, used as the web console for the AI
+# assistants. It brings GitHub Copilot Chat along.
 # Installed from the pinned release .deb after a checksum check, instead of
 # piping the install script into a shell.
 # ---------------------------------------------------------------------------
@@ -113,6 +120,15 @@ RUN \
 # persisted volume instead of being wiped by the /config VOLUME mount.
 # ---------------------------------------------------------------------------
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
+
+# ---------------------------------------------------------------------------
+# Ollama's extension (0.4 MB), installed at container start if OLLAMA_URL is set.
+# ---------------------------------------------------------------------------
+RUN \
+  VSIX="ollama-vscode-${OLLAMA_VSCODE_VERSION}.vsix" && \
+  mkdir -p /opt/ollama && cd /opt/ollama && \
+  curl -fsSLO "https://github.com/ollama/ollama-vscode/releases/download/v${OLLAMA_VSCODE_VERSION}/${VSIX}" && \
+  echo "${OLLAMA_VSCODE_SHA256}  ${VSIX}" | sha256sum -c -
 
 # ---------------------------------------------------------------------------
 # Slicers (optional): Creality Print and Bambu Studio, from the upstream
@@ -182,7 +198,7 @@ RUN \
   fi
 
 # ---------------------------------------------------------------------------
-# Tools for Claude Code in the web console. The user abc cannot install
+# Tools for the AI assistants in the web console. The user abc cannot install
 # anything later (no root, no pip), so they come with the image, all from
 # Debian's signed repository. /opt/python-tools/GUIDE.md lists them for the
 # agent; keep the two in step.
@@ -228,7 +244,7 @@ RUN \
 # ---------------------------------------------------------------------------
 # Desktop defaults (autostart SolidCraft, right-click menu), the slicer and
 # stress-check MCP servers, the project skill, the sharing
-# of skills and the s6-overlay hooks provided by the linuxserver base image.
+# of skills, agents and instructions and the s6-overlay hooks provided by the linuxserver base image.
 # Menu entries of slicers that were left out are removed.
 # Carriage returns are stripped from the copied files: a checkout with CRLF
 # line endings (Git for Windows without this repository's .gitattributes, a
@@ -244,12 +260,13 @@ RUN sed -i 's/\r$//' \
     /defaults/autostart /defaults/autostart_wayland /defaults/menu.xml /defaults/menu_wayland.xml \
     /opt/slicer-mcp/* /opt/fem-mcp/* /opt/python-tools/* \
     /opt/project-skill/SKILL.md /opt/project-skill/template/* /opt/project-skill/scripts/* \
-    /opt/skills-git/* \
+    /opt/skills-git/* /opt/ai-sync/ai-sync /opt/ai-sync/agents/* \
     /opt/review-mcp/* /opt/solidcraft-panel/*.py /opt/solidcraft-panel/extension/*.* \
     /opt/solidcraft-panel/extension/media/*.js /opt/solidcraft-panel/extension/media/*.css \
     /opt/solidcraft-panel/extension/media/*.svg && \
-  chmod +x /custom-cont-init.d/*.sh /custom-services.d/* /opt/skills-git/skills-git && \
+  chmod +x /custom-cont-init.d/*.sh /custom-services.d/* /opt/skills-git/skills-git /opt/ai-sync/ai-sync && \
   ln -s /opt/skills-git/skills-git /usr/local/bin/skills-git && \
+  ln -s /opt/ai-sync/ai-sync /usr/local/bin/ai-sync && \
   for name in crealityprint bambustudio; do \
     [ -d "/opt/${name}" ] || sed -i "\\#/usr/local/bin/${name}<#d" /defaults/menu.xml /defaults/menu_wayland.xml; \
   done
@@ -258,7 +275,7 @@ RUN sed -i 's/\r$//' \
 # The SolidCraft panel: one suite under the web console's address.
 #  - /opt/solidcraft-panel/extension is packed into a .vsix that the init
 #    script installs into code-server (desktop as a tab, steps, review).
-#  - The Claude Code hooks that feed the panel's list of steps go into the
+#  - The Claude Code hook that announces waiting feedback goes into the
 #    system-wide managed settings, so no settings file of the user is touched.
 #  - The desktop's web server (nginx of the base image) listens on loopback
 #    only and without its own basic auth: it is reached through code-server's

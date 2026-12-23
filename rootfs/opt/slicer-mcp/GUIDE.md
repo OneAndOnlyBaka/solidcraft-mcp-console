@@ -6,7 +6,7 @@ does it fit, are the settings valid, how long does it take, how much filament do
 Both servers have the same tools. Use `crealityprint` for Creality printers and `bambustudio` for
 Bambu Lab printers. Neither sends anything to a printer.
 
-You do not call the tools yourself. Ask Claude in plain words; it picks the tool and explains the
+You do not call the tools yourself. Ask the AI in plain words; it picks the tool and explains the
 result. This guide shows what to tell it and how to read the answer.
 
 ## Before you start
@@ -19,11 +19,11 @@ result. This guide shows what to tell it and how to read the answer.
 
 ## Does the part print?
 
-Tell Claude the printer, the nozzle and the filament.
+Tell the AI the printer, the nozzle and the filament.
 
 > Export the part as STL and check that it prints on a K1C with a 0.4 nozzle in PETG.
 
-Claude then:
+The AI then:
 
 1. exports the part as **STL or 3MF** (STEP does not work here), with the side that lies on the bed
    facing down,
@@ -59,7 +59,7 @@ Files are written to `<name>.crealityprint/` or `<name>.bambustudio/` next to th
 
 ## More things to ask for
 
-| Ask for | What Claude uses |
+| Ask for | What the AI uses |
 |---|---|
 | "Show me layer 1", "show the print from the front / in 3D" | `render_gcode` with `layer` and `view` (`top`, `front`, `side`, `iso`) |
 | "Where are supports, and which layers are too quick to cool?" | `analyze_gcode` |

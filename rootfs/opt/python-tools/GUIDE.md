@@ -2,7 +2,7 @@
 
 Besides the MCP servers, this container has a few command-line tools and Python libraries for
 checks and calculations that no server covers: measuring a mesh, a quick hand calculation with
-units, a chart. Claude uses them in the terminal of the web console; you can too.
+units, a chart. The AI uses them in the terminal of the web console; you can too.
 
 **Nothing can be installed later.** There is no `pip` and no root in the container. If a library
 is not listed here, it is not there: say so instead of trying to install it.

@@ -1,8 +1,12 @@
 # The SolidCraft panel: watch, review, give feedback
 
-The SolidCraft panel is an extension in the web console. It shows what Claude does in the CAD app
+The SolidCraft panel is an extension in the web console. It shows what the AI does in the CAD app
 and lets you answer with more than text: rate single steps, draw on pictures of the part, and
-accept the work or send it back. Claude receives all of it in the chat and continues from there.
+accept the work or send it back. The AI receives all of it in the chat and continues from there.
+
+It works the same with every AI of the web console: Claude Code, GitHub Copilot and models from
+Ollama. How to set those up is in [ai-assistants.md](ai-assistants.md). The chat pictures in this
+guide show Claude Code as an example.
 
 - [Open the panel](#open-the-panel)
 - [Follow the steps](#follow-the-steps)
@@ -24,12 +28,13 @@ Click the speech bubble with the cube in the activity bar on the left.
 ![Web console with the SolidCraft panel on the left and the SolidCraft desktop on the right](images/panel-overview.png)
 
 The SolidCraft desktop opens as a tab when the console starts. If you closed it, *Open SolidCraft*
-brings it back. Claude Code has its own symbol in the activity bar, the spark. To see the chat and
+brings it back. Claude Code has its own symbol in the activity bar, the spark; the chat for Copilot
+and Ollama opens with Ctrl+Alt+I. To see the chat and
 the model side by side, drag one of the tabs to the edge of the window.
 
 ## Follow the steps
 
-Every command Claude runs in SolidCraft, every slicer run and every stress check appears under
+Every command the AI runs in SolidCraft, every slicer run and every stress check appears under
 **Steps**, newest first. A green dot means it worked, a red one that it failed. Slicer runs and
 stress checks also show their key figures.
 
@@ -41,17 +46,17 @@ The list symbol with the cross at the top right (*Clear Step List*) empties the 
 
 ## Review the work
 
-When Claude has finished a piece of work, it asks for your review. A message appears at the bottom
-right, the panel's symbol shows the number of open reviews, and Claude's summary and pictures are at
+When the AI has finished a piece of work, it asks for your review. A message appears at the bottom
+right, the panel's symbol shows the number of open reviews, and its summary and pictures are at
 the top of the panel.
 
-![The panel shows Claude's request with a summary and two pictures](images/review-request.png)
+![The panel shows the AI's request with a summary and two pictures](images/review-request.png)
 
 ### 1. Mark the pictures
 
 Click a picture to open it for drawing.
 
-![A picture of the part with a red circle and a numbered label](images/mark-picture.png)
+![A picture of the part with a green circle, a red circle and a numbered label](images/mark-picture.png)
 
 | Tool | Use |
 |---|---|
@@ -61,12 +66,14 @@ Click a picture to open it for drawing.
 | *Freehand* | Draw any line |
 | *Undo*, *Clear* | Remove the last mark, or all. Ctrl+Z works too |
 
-Red is the default colour. Yellow and green are there if you want to tell things apart, for
-example "check this" and "keep this"; say in a label or the comment what you mean by them.
+There are eight colours: red, orange, yellow, green, blue, purple, black and white. Red is the
+default. Pick one that stands out from the part, or use several to tell things apart, for example
+red for "change this" and green for "keep this". The AI gets the colour of each mark by name; say in a
+label or the comment what you mean by it.
 
 *Done* keeps the marks. You can open the picture again later and change them.
 
-A label is worth the extra click: Claude gets its text word for word, while a circle alone only
+A label is worth the extra click: the AI gets its text word for word, while a circle alone only
 says where to look.
 
 ### 2. Rate steps, comment, decide
@@ -77,12 +84,12 @@ says where to look.
 - **Comment:** anything about the whole result, including what should stay as it is.
 - **Accept** or **Rework:** *Rework* is preselected, so choose *Accept* if you are satisfied.
 
-Then press *Send to Claude*. The steps move to *Reviewed earlier*, so the next review starts with
+Then press *Send to the AI*. The steps move to *Reviewed earlier*, so the next review starts with
 the new ones only.
 
 ## Give feedback on your own
 
-You do not have to wait until Claude asks.
+You do not have to wait until the AI asks.
 
 1. Turn the model in the SolidCraft tab so that the spot is visible.
 2. Press *Capture view* in the panel. The picture opens for marking.
@@ -92,38 +99,38 @@ You do not have to wait until Claude asks.
 
 The panel then tells you that the feedback is waiting:
 
-<img src="images/feedback-waiting.png" alt="Panel with the note: 1 feedback waiting, Claude gets it with your next message" width="420">
+<img src="images/feedback-waiting.png" alt="Panel with the note: 1 feedback waiting, tell the AI in the chat" width="420">
 
-**Now write something in the chat**, even just "see my feedback". Feedback you give on your own does
-not wake Claude; it is handed over with your next message.
+**Now write "see my feedback" in the chat.** Feedback you give on your own does not wake the AI; it
+is handed over with your message.
 
 ## How the chat picks up your review
 
-There are two ways, depending on whether Claude is waiting for you.
+There are two ways, depending on whether the AI is waiting for you.
 
-| | Claude is waiting | Claude is not waiting |
+| | The AI is waiting | The AI is not waiting |
 |---|---|---|
-| When | Claude asked for a review less than 15 minutes ago | You gave feedback on your own, answered later, or stopped Claude or closed the chat meanwhile |
-| What you do in the chat | Nothing | Write a message |
-| What Claude does | Continues by itself as soon as you press *Send to Claude* | Is told that feedback is waiting, fetches it, then answers |
+| When | The AI asked for a review less than 15 minutes ago | You gave feedback on your own, answered later, or stopped the AI or closed the chat meanwhile |
+| What you do in the chat | Nothing | Write "see my feedback" |
+| What the AI does | Continues by itself as soon as you press *Send to the AI* | Fetches the feedback, then answers |
 
-### While Claude is waiting
+### While the AI is waiting
 
-Claude's request is a tool call, `request_review`, that stays open in the chat until you answer:
+The request is a tool call, `request_review`, that stays open in the chat until you answer:
 
-<img src="images/chat-waiting.png" alt="Chat in which Claude has asked for a review and is waiting" width="480">
+<img src="images/chat-waiting.png" alt="Chat in which the AI has asked for a review and is waiting" width="480">
 
-Your review is the result of that call, so Claude carries on in the same turn and still knows
-everything said before. In the review above, one channel was marked "1 mm wider", the step
+Your review is the result of that call, so the AI carries on in the same turn and still knows
+everything said before. In the review above, one channel was marked "1 mm wider", a screw hole circled in green, the step
 `solid.fillet` was rejected with "2 mm radius is enough", and the comment said to keep the screw
 holes. The chat goes on like this, without a new message from you:
 
-<img src="images/chat-rework.png" alt="Chat: Claude receives the review, names the two changes, makes them, asks again and is told that the work was accepted" width="480">
+<img src="images/chat-rework.png" alt="Chat: the AI receives the review, names the two changes, makes them, asks again and is told that the work was accepted" width="480">
 
-Claude says what it understood, changes the design, takes a new picture and asks for the next
+The AI says what it understood, changes the design, takes a new picture and asks for the next
 review. Here that one was accepted, which ends the work.
 
-What Claude receives is the text below and the pictures with your marks drawn in. This is
+What the AI receives is the text below and the pictures with your marks drawn in. This is
 the answer to that review, shortened:
 
 ```json
@@ -140,6 +147,7 @@ the answer to that review, shortened:
    "picture": 1,
    "title": "Cable comb",
    "marks": [
+    { "type": "circle", "color": "green", "x": 0.575, "y": 0.7, "width": 0.09, "height": 0.11 },
     { "type": "circle", "color": "red", "x": 0.625, "y": 0.565, "width": 0.08, "height": 0.23 },
     { "type": "label", "color": "red", "x": 0.7, "y": 0.42, "n": 1, "text": "1 mm wider" }
    ]
@@ -150,20 +158,27 @@ the answer to that review, shortened:
 }
 ```
 
-- On **Rework**, Claude is told to fix what you rejected or marked and to ask again with new
+- On **Rework**, the AI is told to fix what you rejected or marked and to ask again with new
   pictures. This repeats until you accept.
-- On **Accept**, Claude is told that you accepted the work and finishes.
+- On **Accept**, the AI is told that you accepted the work and finishes.
 
-Positions are fractions of the picture's width and height, counted from the top left. Claude works
+Positions are fractions of the picture's width and height, counted from the top left. The AI works
 out from the picture which face or edge is meant, and may ask if that is not clear.
 
 ### After 15 minutes, or for feedback of your own
 
-If you do not answer within 15 minutes, Claude stops waiting and tells you that the review is still
+If you do not answer within 15 minutes, the AI stops waiting and tells you that the review is still
 open. It stays in the panel, and you can answer it whenever you like.
 
-What you send from then on waits for your next chat message. When you send that message, a hook of
-Claude Code adds a note to it:
+What you send from then on waits until the AI fetches it. "See my feedback" in the chat is enough for
+that, with every AI. In case you forget, it is also told by itself:
+
+- **Claude Code** with your next message, whatever you write: a hook adds a note to it.
+- **GitHub Copilot and Ollama models** with the result of their next command in SolidCraft, the
+  slicer or the stress check. If the message needs none of these, nothing tells them, so mention
+  your feedback.
+
+The note names the project:
 
 ```
 The user left feedback on the design in the SolidCraft panel that you have not seen yet:
@@ -172,16 +187,16 @@ Call the tool pending_feedback of the MCP server "review" before anything else: 
 comments and the pictures they marked.
 ```
 
-Claude then calls `pending_feedback` and receives the same kind of answer as above, with the marked
+The AI then calls `pending_feedback` and receives the same kind of answer as above, with the marked
 pictures. In the chat it looks like this:
 
-<img src="images/chat-feedback.png" alt="Chat: after the message See my feedback, please, Claude fetches the feedback and adds the chamfer" width="480">
+<img src="images/chat-feedback.png" alt="Chat: after the message See my feedback, please, the AI fetches the feedback and adds the chamfer" width="480">
 
 It also works in a new chat: that chat does not know the earlier conversation, but gets
 your comments, marks and pictures.
 
 The chat pictures come from a demo: the tool calls, their results and the changes to the part are
-real, but Claude's sentences were scripted. Yours will be worded differently.
+real, but the AI's sentences were scripted. Yours will be worded differently.
 
 ### Good to know
 
@@ -190,8 +205,8 @@ real, but Claude's sentences were scripted. Yours will be worded differently.
 - **The right chat gets it.** A chat started in a project's folder hears only of that project's
   feedback and of feedback that belongs to no project. A chat started in the workspace folder hears
   of all and should fetch only that of the project it is about.
-- **You can stop Claude while it waits.** The review stays open in the panel. When you answer it,
-  Claude gets your answer with your next message.
+- **You can stop the AI while it waits.** The review stays open in the panel. When you answer it,
+  write "see my feedback".
 
 ## Several projects at once
 
@@ -204,7 +219,7 @@ A project that waits for you is marked "review wanted". You can answer open revi
 and what you have typed is kept when you switch.
 
 A project is the nearest folder with a Git repository of its own. Without one it is the nearest
-folder with a `CLAUDE.md`, and without that the first folder in the workspace.
+folder with an `AGENTS.md` or `CLAUDE.md`, and without that the first folder in the workspace.
 
 All chats share one SolidCraft app. Do not let two of them work on the same project at the same time.
 
@@ -227,11 +242,11 @@ In the web console's settings, search for "SolidCraft":
 
 | What you see | What to do |
 |---|---|
-| No steps appear while Claude works | Start a new Claude chat; one that ran before a container update does not report its steps |
+| No steps appear while the AI works | Start a new chat; one that ran before a container update does not report its steps. In the VS Code chat, restart the servers with *MCP: List Servers* from the command palette |
 | "Could not capture the view" | SolidCraft is closed or has no design open. Start it from the desktop's right-click menu and open the design |
 | The SolidCraft tab stays black | Close the tab and press *Open SolidCraft* |
-| "Feedback waiting" does not go away | Write a message in the chat. If it stays, the chat belongs to another project: write in one started in this project or in the workspace folder |
-| "This review is no longer open" | It was answered in another window, or Claude has asked again. Answer the new request |
+| "Feedback waiting" does not go away | Write "see my feedback" in the chat. If it stays, the chat belongs to another project: write in one started in this project or in the workspace folder |
+| "This review is no longer open" | It was answered in another window, or the AI has asked again. Answer the new request |
 
-The reference for the server behind the panel, including the rules for Claude, is
+The reference for the server behind the panel, including the rules for the AI, is
 [GUIDE.md](../rootfs/opt/review-mcp/GUIDE.md).

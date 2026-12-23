@@ -39,11 +39,13 @@ mkdir "${TARGET}"
 cp "${SKILL_DIR}/template/gitignore" "${TARGET}/.gitignore"
 cp "${SKILL_DIR}/template/gitattributes" "${TARGET}/.gitattributes"
 sed -e "s/{{NAME}}/${FOLDER}/g" -e "s/{{MAIN}}/${MAIN}/g" \
-  "${SKILL_DIR}/template/CLAUDE.md" > "${TARGET}/CLAUDE.md"
+  "${SKILL_DIR}/template/AGENTS.md" > "${TARGET}/AGENTS.md"
+# Claude Code reads CLAUDE.md, the other AIs AGENTS.md: one includes the other
+echo "@AGENTS.md" > "${TARGET}/CLAUDE.md"
 
 cd "${TARGET}"
 git init -q -b main
-git add .gitignore .gitattributes CLAUDE.md
+git add .gitignore .gitattributes AGENTS.md CLAUDE.md
 git commit -q -m "Start project ${FOLDER}"
 
 echo "created ${TARGET}"

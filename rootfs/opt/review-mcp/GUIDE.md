@@ -1,69 +1,71 @@
 # Guide: the SolidCraft panel and the `review` server
 
 The web console has a **SolidCraft** entry in the activity bar (the speech bubble with a cube, on the left). It puts
-the CAD app, what Claude does in it and your judgement of the result into one place:
+the CAD app, what the AI does in it and your judgement of the result into one place. It works with every AI of
+the web console: Claude Code, GitHub Copilot, models from Ollama.
 
 - **SolidCraft desktop** as a tab next to your files. Open it with *Open SolidCraft* in the panel
   or the command *SolidCraft: Open Desktop*.
-- **Steps**: every command Claude runs in SolidCraft, every slicer run and every stress check,
+- **Steps**: every command the AI runs in SolidCraft, every slicer run and every stress check,
   as it happens. Green dot = worked, red = failed. Click a step to see what was sent and what
   came back.
-- **Review**: when Claude has finished a piece of work it asks for your review. You rate the
+- **Review**: when the AI has finished a piece of work it asks for your review. You rate the
   steps, mark places on pictures of the design and accept the work or send it back.
 
-The `review` MCP server is the other end of the panel: Claude calls it to ask for the review and
+The `review` MCP server is the other end of the panel: the AI calls it to ask for the review and
 receives what you send.
 
-## Reviewing when Claude asks
+## Reviewing when the AI asks
 
-Claude's summary appears at the top of the panel, with the pictures it took.
+Its summary appears at the top of the panel, with the pictures the AI took.
 
 1. **Mark the pictures.** Click a picture. Draw a circle around a spot, point at it with an arrow,
-   or set a numbered label and type what is wrong ("2 mm higher", "this edge is too sharp"). Red
-   is the default colour; yellow and green are there for "check this" and "keep this". *Done*
-   keeps the marks, and you can open the picture again to change them.
+   or set a numbered label and type what is wrong ("2 mm higher", "this edge is too sharp"). There are
+   eight colours; red is the default. Use the others to tell things apart, e.g. green for "keep
+   this": the AI gets the colour of each mark by name. *Done* keeps the marks, and you can open the picture again to change them.
 2. **Rate the steps** with 👍 or 👎. A rejected step gets a line for the reason. You do not have
    to rate every step.
 3. Write a **comment** if something concerns the whole result.
-4. Choose **Accept** or **Rework** and press *Send to Claude*.
+4. Choose **Accept** or **Rework** and press *Send to the AI*.
 
-Claude receives the verdict, the rejected steps with your reasons, the labels as text and the
+The AI receives the verdict, the rejected steps with your reasons, the labels as text and the
 marked pictures, and continues: on *Rework* it fixes what you marked and asks again.
 
-Claude waits 15 minutes for the review. If you answer later, or stopped Claude while it waited, the
-review is not lost: Claude gets it together with your next message.
+The AI waits 15 minutes for the review. If you answer later, or stopped it while it waited, the
+review is not lost: it is handed over as described below.
 
 ## Giving feedback on your own
 
-You do not have to wait for Claude to ask.
+You do not have to wait for the AI to ask.
 
 1. Turn the model in the SolidCraft tab so that the spot is visible.
 2. Press *Capture view* in the panel. The picture opens for marking.
 3. Mark it, press *Done*, add a comment, press *Send feedback*.
 
-The panel shows "feedback waiting" until Claude has it. It is handed over with your next message
-to Claude, so write one, even a short "see my feedback".
+The panel shows "feedback waiting" until the AI has it. Write it a message in the chat, even a
+short "see my feedback". Claude Code is told with every message that feedback is waiting; the other
+AIs with the result of their next command in SolidCraft, the slicer or the stress check.
 
 ## Several projects at once
 
-Claude sessions can work on different projects side by side. The panel keeps them apart: as soon
+Several chats can work on different projects side by side. The panel keeps them apart: as soon
 as there is more than one, a **Project** list appears at the top. Steps, pictures, comment and
 "reviewed earlier" are those of the project chosen there.
 
 - A project that waits for your review is marked "review wanted" in the list, and the number on
   its symbol counts the open reviews. Several can be open at the same time; answer them in any order.
 - The panel follows the work by itself, but never moves you away from a review or from feedback
-  you are writing. If Claude asks for a review in the same project meanwhile, *Show it* opens it;
+  you are writing. If the AI asks for a review in the same project meanwhile, *Show it* opens it;
   what you wrote is kept and comes back afterwards.
 - *Capture view* files the picture under the project of the design it shows and switches there.
 - *Clear Step List* clears the project shown.
 
 A project is the nearest folder with a Git repository of its own, at any depth
-(`customers/acme/bracket`). Without a repository it is the nearest folder with a `CLAUDE.md`, and
-without that the first folder in the workspace. A design that is not saved yet belongs to no
+(`customers/acme/bracket`). Without a repository it is the nearest folder with an `AGENTS.md` or
+`CLAUDE.md`, and without that the first folder in the workspace. A design that is not saved yet belongs to no
 project: its steps join the project the same session saves or opens next.
 
-There is only one SolidCraft app, and one design in it is the active one. See "For Claude" for how
+There is only one SolidCraft app, and one design in it is the active one. See "For the AI" for how
 sessions keep out of each other's designs.
 
 ## Where reviews are kept
@@ -72,7 +74,7 @@ Each review is saved as a Markdown file with its pictures in the `reviews/` fold
 whichever folder the web console has open, or in `reviews/` of the workspace if it belongs to no
 project. They are ordinary project files: commit them with the design.
 
-## For Claude
+## For the AI
 
 - Call `request_review` when a piece of work on a design is done and checked, before reporting it
   as finished. Not after every command.
@@ -81,6 +83,7 @@ project. They are ordinary project files: commit them with the design.
 - Give `project`, the folder of the project, with `request_review` and `pending_feedback`. It can be
   left out only if you were started in the project's repository.
 - Write `summary` in the user's language: what was done, what to look at, what is still open.
+- A mark's `color` is the user's own code; if its meaning matters and is not clear, ask.
 - The reply holds `verdict` (`accept` or `rework`), `steps_rejected`, `comment`, the `pictures`
   with their `marks` and, after the text, the marked pictures themselves. A mark's `x` and `y`
   are fractions of the picture's width and height from the top left; look at the picture to see
@@ -90,7 +93,8 @@ project. They are ordinary project files: commit them with the design.
 - A reply with `status: "pending"` means the user has not answered within the waiting time. Say
   that the work waits for their review in the SolidCraft panel, and stop.
 - `pending_feedback` returns feedback the user gave on their own, and reviews that came late.
-  You are told when something is waiting, and for which project. Each item is returned once, so
+  You are told when something is waiting, and for which project: with the user's message or in a
+  note at the end of a CAD tool's result. Fetch it as well when the user mentions their feedback. Each item is returned once, so
   fetch only that of the project you are working on: `other_projects` counts the rest, which may
   belong to another session.
 - Another session may be using the same SolidCraft app for another project, and may change which
@@ -112,15 +116,15 @@ project. They are ordinary project files: commit them with the design.
 | `image not found` | Take it first: `screenshot` with `path` |
 | `image must be a PNG or JPEG` | Pass a picture, not a model file |
 | *Could not capture the view* | SolidCraft is not running or has no design open: start it from the desktop's right-click menu and open the design |
-| The panel stays empty while Claude works | The steps come from a Claude Code hook in `/etc/claude-code/managed-settings.json`; start a new Claude session after the container was updated |
+| The panel stays empty while the AI works | The steps are written down by `tap.py`, which `.mcp.json` puts in front of the CAD servers. Start a new chat after the container was updated; in the VS Code chat, restart the servers with *MCP: List Servers* |
 | The SolidCraft tab stays black | Close the tab and open it again; if the app itself is closed, start it from the desktop's right-click menu |
 
 ## Limits
 
-- Marks are positions in a picture, not on the model. Claude reads the place from the picture.
+- Marks are positions in a picture, not on the model. The AI reads the place from the picture.
 - The review covers the steps since your last review; older steps are listed below as reviewed.
 - A new `request_review` replaces an unanswered one of the same project that no session waits for
   any more. Requests of other projects are not touched.
 - The panel can only show which project a step belongs to, not prevent two sessions from working in
   the same design. Do not let two sessions work on one project at the same time.
-- `REVIEW_TIMEOUT` (seconds, in the server's environment) changes how long Claude waits.
+- `REVIEW_TIMEOUT` (seconds, in the server's environment) changes how long the AI waits.

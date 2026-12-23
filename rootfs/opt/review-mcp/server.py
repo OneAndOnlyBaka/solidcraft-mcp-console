@@ -25,11 +25,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
 
 SERVER_NAME = "review"
-SERVER_VERSION = "1.1.1"
+SERVER_VERSION = "1.2.0"
 GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUIDE.md")
 GUIDE_URI = "guide://usage"
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_TIMEOUT = 900       # seconds request_review waits for the user
+PROGRESS_EVERY = 15         # seconds between two signs of life while it waits
 MAX_IMAGES = 6              # pictures per request, and per reply
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
@@ -37,7 +38,7 @@ IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 ALLOWED = []
 
 # Written by the thread that reads stdin, so that a waiting request_review
-# notices when the user stops Claude or closes the chat.
+# notices when the user stops the AI or closes the chat.
 CANCELLED = []                      # ids of the calls the client gave up
 CLOSED = threading.Event()          # stdin has ended
 
@@ -79,7 +80,7 @@ def project_named(value):
 
 
 def project_here():
-    """The project this server's Claude session was started in, "" if none."""
+    """The project this server's session was started in, "" if none."""
     return common.project_of(os.getcwd()) or ""
 
 
@@ -156,7 +157,7 @@ def replace_older(project):
             remove(path)
 
 
-def request_review(args, given_up):
+def request_review(args, given_up, still_waiting):
     summary = args.get("summary")
     if not isinstance(summary, str) or not summary.strip():
         raise ToolError("summary is required: what was done and what the user should look at")
@@ -187,9 +188,13 @@ def request_review(args, given_up):
                "images": shown, "pid": os.getpid(), "until": deadline}
     common.write_json(path, request)
 
+    told = time.time()
     while True:
+        if time.time() - told >= PROGRESS_EVERY:
+            told = time.time()
+            still_waiting(told - request["time"], deadline - request["time"])
         if given_up():
-            # Claude was stopped: nobody reads the reply. The request stays in
+            # The AI was stopped: nobody reads the reply. The request stays in
             # the panel, and the answer is left for pending_feedback, also one
             # that has just arrived.
             if os.path.exists(path):
@@ -221,7 +226,17 @@ def request_review(args, given_up):
                     "pending_feedback returns it; you are told so with their next message."}, []
 
 
-def pending_feedback(args, given_up):
+def last_record(project):
+    """The file that holds what was handed over last for a project, or None."""
+    for path in reversed(common.json_files(common.DELIVERED)):
+        item = common.read_json(path)
+        if item is not None and (item.get("project") or "") == project:
+            record = item.get("record")
+            return record if record and os.path.exists(record) else None
+    return None
+
+
+def pending_feedback(args, given_up, still_waiting):
     common.ensure_dirs()
     wanted = project_named(args.get("project"))
     if wanted is None:
@@ -240,6 +255,14 @@ def pending_feedback(args, given_up):
     result = {"feedback": items,
               "note": "Pictures follow in the order listed. A mark's x and y are fractions of the picture's "
                       "width and height from the top left." if items else "Nothing is waiting."}
+    if not items:
+        # a client that gave up on request_review without saying so never saw
+        # the reply: the record of it is still there
+        last = last_record(wanted)
+        if last:
+            result["last_review"] = last
+            result["last_review_note"] = ("Handed over before. Read the file only if you have not seen that "
+                                          "review in this conversation.")
     if others:
         result["other_projects"] = [{"project": common.folder_of(project), "waiting": number}
                                     for project, number in sorted(others.items())]
@@ -303,6 +326,24 @@ TOOLS = [
 ]
 
 
+def send(message):
+    sys.stdout.write(json.dumps(message, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def progress_reporter(params):
+    """Tells a client that asked for it that the call is still alive, so that it
+    does not give up on a user who takes their time."""
+    token = (params.get("_meta") or {}).get("progressToken")
+
+    def report(done, total):
+        if token is not None:
+            send({"jsonrpc": "2.0", "method": "notifications/progress",
+                  "params": {"progressToken": token, "progress": round(done), "total": round(total),
+                             "message": "Waiting for the user's review in the SolidCraft panel"}})
+    return report
+
+
 def handle(message):
     method = message.get("method")
     params = message.get("params") or {}
@@ -346,7 +387,8 @@ def handle(message):
         pictures = []
         try:
             result, pictures = tool["run"](params.get("arguments") or {},
-                                           lambda: CLOSED.is_set() or message.get("id") in CANCELLED)
+                                           lambda: CLOSED.is_set() or message.get("id") in CANCELLED,
+                                           progress_reporter(params))
             failed = False
         except Cancelled:
             raise
@@ -411,8 +453,7 @@ def main():
             except LookupError as error:
                 reply = {"jsonrpc": "2.0", "id": message["id"],
                          "error": {"code": -32601, "message": str(error.args[0])}}
-        sys.stdout.write(json.dumps(reply, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
+        send(reply)
 
 
 if __name__ == "__main__":

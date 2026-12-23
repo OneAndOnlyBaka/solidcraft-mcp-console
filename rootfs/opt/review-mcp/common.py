@@ -1,13 +1,13 @@
-"""Shared by the review MCP server and the Claude Code hook: where the files
-exchanged with the SolidCraft panel (the code-server extension) live.
+"""Shared by the review MCP server, tap.py and the Claude Code hook: where the
+files exchanged with the SolidCraft panel (the code-server extension) live.
 
-  steps.jsonl      one line per tool call of the CAD servers, written by hook.py
-  requests/<id>.json  the reviews Claude asked for, one file each, written by
+  steps.jsonl      one line per tool call of the CAD servers, written by tap.py
+  requests/<id>.json  the reviews the AI asked for, one file each, written by
                    server.py
   outbox/<id>.json what the user sent from the panel: the answer to a request
                    (same id) or feedback given without one
-  delivered/       outbox files Claude has received
-  sessions/<id>    the project a Claude session worked on last, written by hook.py
+  delivered/       outbox files the AI has received
+  sessions/<id>    the project an AI's session worked on last, written by tap.py
   reviewed.json    up to when the steps of each project are reviewed (panel only)
 
 Steps, requests and outbox items carry their project: its folder relative to
@@ -59,8 +59,8 @@ def json_files(folder):
 
 def project_of(path):
     """The project a file or folder belongs to: the nearest folder above it that
-    is a Git repository; without one the nearest with a CLAUDE.md; without that
-    the first folder below the workspace. "" if it is in none of them, None if
+    is a Git repository; without one the nearest with an AGENTS.md or CLAUDE.md;
+    without that the first folder below the workspace. "" if it is in none of them, None if
     it lies outside the workspace."""
     path = os.path.normpath(path)
     if path != WORKSPACE and not path.startswith(WORKSPACE + os.sep):
@@ -69,10 +69,10 @@ def project_of(path):
     if not os.path.isdir(path):
         parts = parts[:-1]          # a file, or one that is still to be written
     if not parts or parts[0].startswith("."):
-        return ""                   # ".", or a folder such as .claude
-    for marker in (".git", "CLAUDE.md"):
+        return ""                   # ".", or a folder such as .agents
+    for markers in ((".git",), ("AGENTS.md", "CLAUDE.md")):
         for end in range(len(parts), 0, -1):
-            if os.path.exists(os.path.join(WORKSPACE, *parts[:end], marker)):
+            if any(os.path.exists(os.path.join(WORKSPACE, *parts[:end], marker)) for marker in markers):
                 return "/".join(parts[:end])
     return parts[0]
 

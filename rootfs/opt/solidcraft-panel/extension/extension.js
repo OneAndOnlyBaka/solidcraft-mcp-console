@@ -1,16 +1,17 @@
 // SolidCraft panel for code-server.
 //
 //  - the SolidCraft desktop (Selkies, a port inside the container) as an editor tab
-//  - the steps Claude Code takes in the CAD servers, as they happen
+//  - the steps the AI takes in the CAD servers, as they happen
 //  - review: rate the steps, mark places on pictures of the design, send it back
 //
 // Several projects can be in work at once. Steps, requests and feedback carry
 // their project (folder relative to the workspace, "" for the workspace
 // itself), and the panel shows one project at a time.
 //
-// It talks to Claude Code only through files in a state folder, which the
-// "review" MCP server and the Claude Code hook of this image read and write
-// (/opt/review-mcp). No network access, no dependencies.
+// It talks to the AI (Claude Code, Copilot, an Ollama model, ...) only through
+// files in a state folder, which the "review" MCP server and tap.py, the
+// pass-through in front of the CAD servers, read and write (/opt/review-mcp).
+// No network access, no dependencies.
 'use strict';
 
 const vscode = require('vscode');
@@ -39,7 +40,7 @@ const annotators = new Map();   // image index -> panel
 // What the panel knows.
 let steps = [];
 let stepsOffset = 0;      // bytes of steps.jsonl already read
-let requests = [];        // the open reviews Claude asked for, oldest first
+let requests = [];        // the open reviews the AI asked for, oldest first
 let known = new Set();    // their ids, to notice a new one
 let project = null;       // the project shown
 const drafts = new Map(); // key -> pictures of the feedback being written
@@ -64,7 +65,7 @@ function requestsOf(name) {
   return requests.filter((request) => request.project === name);
 }
 
-// What is shown of a project: the review Claude waits for, unless the user is
+// What is shown of a project: the review the AI waits for, unless the user is
 // in the middle of writing feedback of their own.
 function shownRequest(name) {
   const own = requestsOf(name);
@@ -83,13 +84,14 @@ function projectOf(file) {
   const full = path.normalize(file);
   if (full !== WORKSPACE && !full.startsWith(WORKSPACE + path.sep)) return null;
   let parts = path.relative(WORKSPACE, full).split(path.sep).filter(Boolean);
-  let folder = false;
-  try { folder = fs.statSync(full).isDirectory(); } catch { /* not there: a file */ }
-  if (!folder) parts = parts.slice(0, -1);
+  let isFolder = false;
+  try { isFolder = fs.statSync(full).isDirectory(); } catch { /* not there: a file */ }
+  if (!isFolder) parts = parts.slice(0, -1);
   if (!parts.length || parts[0].startsWith('.')) return '';
-  for (const marker of ['.git', 'CLAUDE.md']) {
+  for (const markers of [['.git'], ['AGENTS.md', 'CLAUDE.md']]) {
     for (let end = parts.length; end > 0; end--) {
-      if (fs.existsSync(path.join(WORKSPACE, ...parts.slice(0, end), marker))) return parts.slice(0, end).join('/');
+      const folder = path.join(WORKSPACE, ...parts.slice(0, end));
+      if (markers.some((marker) => fs.existsSync(path.join(folder, marker)))) return parts.slice(0, end).join('/');
     }
   }
   return parts[0];
@@ -111,7 +113,7 @@ function stamp(date = new Date()) {
 }
 
 // ---------------------------------------------------------------------------
-// State folder: steps, request, what is waiting for Claude
+// State folder: steps, request, what is waiting for the AI
 // ---------------------------------------------------------------------------
 function readNewSteps() {
   let size;
@@ -155,11 +157,11 @@ const names = (folder) => {
   try { return fs.readdirSync(folder).filter((name) => name.endsWith('.json')).sort(); } catch { return []; }
 };
 
-// {project: feedback items Claude has not fetched yet}
+// {project: feedback items the AI has not fetched yet}
 function waitingCounts() {
   const count = new Map();
   for (const name of names(OUTBOX)) {
-    // the answer to a review Claude is still waiting for is picked up at once
+    // the answer to a review the AI is still waiting for is picked up at once
     const asked = readJson(path.join(REQUESTS, name));
     if (asked && asked.until > Date.now() / 1000) continue;
     const item = readJson(path.join(OUTBOX, name));
@@ -297,9 +299,9 @@ function forget(key) {
 
 const TEXT = {
   en: {
-    reviewWanted: 'Claude asks for your review in the SolidCraft panel.',
-    sent: 'Sent to Claude.',
-    sentLater: 'Saved. Claude gets it with your next message.',
+    reviewWanted: 'The AI asks for your review in the SolidCraft panel.',
+    sent: 'Sent to the AI.',
+    sentLater: 'Saved. Tell the AI in the chat, e.g. "see my feedback".',
     nothing: 'Rate a step, mark a picture or write a comment first.',
     captureFailed: 'Could not capture the view: ',
     tooMany: 'At most 6 pictures per feedback.',
@@ -308,9 +310,9 @@ const TEXT = {
     gone: 'This review is no longer open. Your marks and comments were not sent.',
   },
   de: {
-    reviewWanted: 'Claude bittet im SolidCraft-Panel um deine Bewertung.',
-    sent: 'An Claude gesendet.',
-    sentLater: 'Gespeichert. Claude bekommt es mit deiner nächsten Nachricht.',
+    reviewWanted: 'Die KI bittet im SolidCraft-Panel um deine Bewertung.',
+    sent: 'An die KI gesendet.',
+    sentLater: 'Gespeichert. Schreib es der KI im Chat, z. B. „sieh dir meine Rückmeldung an“.',
     nothing: 'Erst einen Schritt bewerten, ein Bild markieren oder einen Kommentar schreiben.',
     captureFailed: 'Ansicht konnte nicht aufgenommen werden: ',
     tooMany: 'Höchstens 6 Bilder je Rückmeldung.',
@@ -526,7 +528,7 @@ async function captureView() {
 }
 
 // ---------------------------------------------------------------------------
-// Send: a record in the project, and the answer for Claude in the outbox
+// Send: a record in the project, and the answer for the AI in the outbox
 // ---------------------------------------------------------------------------
 // The message names what the user saw when they pressed the button: the draft
 // (key), its project and the last step in the list (upTo).
@@ -564,7 +566,7 @@ function send(message) {
 
   const verdict = request ? (message.verdict === 'accept' ? 'accept' : 'rework') : null;
   const lines = [`# Review ${when.replace('_', ' ')}`, ''];
-  if (request) lines.push(`Verdict: **${verdict}**`, '', '## Claude\'s summary', '', request.summary, '');
+  if (request) lines.push(`Verdict: **${verdict}**`, '', '## Summary', '', request.summary, '');
   if (comment) lines.push('## Comment', '', comment, '');
   if (rated.length) {
     lines.push('## Steps', '');
@@ -576,7 +578,7 @@ function send(message) {
   images.forEach((image, index) => {
     lines.push(`## Picture ${index + 1}: ${image.title}`, '', `![${image.title}](${path.basename(image.path)})`, '');
     for (const mark of image.marks) {
-      lines.push(`- ${mark.n ? mark.n + '. ' : ''}${mark.type}${mark.text ? ': ' + mark.text : ''} (at ${Math.round(mark.x * 100)} %, ${Math.round(mark.y * 100)} %)`);
+      lines.push(`- ${mark.n ? mark.n + '. ' : ''}${mark.type}${mark.text ? ': ' + mark.text : ''} (${mark.color ? mark.color + ', ' : ''}at ${Math.round(mark.x * 100)} %, ${Math.round(mark.y * 100)} %)`);
     }
     lines.push('');
   });
@@ -605,6 +607,24 @@ function removeOldDrafts() {
   for (const name of files) {
     const file = path.join(DRAFT, name);
     if (fs.statSync(file).mtimeMs < Date.now() - 86400000) fs.rmSync(file, { force: true });
+  }
+}
+
+// In a new browser VS Code keeps the chat's extension (part of code-server) switched off until
+// somebody signs in to GitHub, and asks the Ollama extension for its models only once somebody
+// wants them. Ollama models need no account, so both is done here at the start.
+async function prepareOllamaChat() {
+  const ollama = vscode.extensions.getExtension('ollama.ollama');
+  if (!ollama || !vscode.lm) return;
+  if (vscode.workspace.getConfiguration('chat').get('disableAIFeatures')) return;
+  try {
+    if (!vscode.extensions.getExtension('GitHub.copilot-chat')) {
+      await vscode.commands.executeCommand('workbench.extensions.installExtension', 'GitHub.copilot-chat', { enable: true });
+    }
+    await ollama.activate();
+    await vscode.lm.selectChatModels({ vendor: 'ollama-models' });
+  } catch (error) {
+    console.warn(`SolidCraft panel: could not prepare the chat for Ollama: ${error.message}`);
   }
 }
 
@@ -651,6 +671,7 @@ function activate(extensionContext) {
   context.subscriptions.push({ dispose: () => clearInterval(poll) });
   refresh();
 
+  prepareOllamaChat();
   if (vscode.workspace.getConfiguration('solidcraft').get('openDesktopOnStart', true)) {
     openDesktop().then(undefined, () => {});
   }

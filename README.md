@@ -2,11 +2,12 @@
 
 [![M8ven Score](https://m8ven.ai/badge/mcp/oneandonlybaka-solidcraft-mcp-console-4jfc8z?v=f0dd37242d1836287ba65c83f6ab14a0)](https://m8ven.ai/mcp/oneandonlybaka-solidcraft-mcp-console-4jfc8z?s=readme)
 
-SolidCraft, its MCP server and a Claude Code web console in a single container: describe a part
-in plain language and watch Claude build it live in the CAD app, all in one browser tab. A panel
-lists every step Claude takes, and when it is done you review the result: rate the steps, circle
+SolidCraft, its MCP server and a web console with your AI assistant in a single container: describe
+a part in plain language and watch the AI build it live in the CAD app, all in one browser tab. Use
+Claude Code, GitHub Copilot or a model of your own from Ollama. A panel lists every step the AI
+takes, and when it is done you review the result: rate the steps, circle
 what is wrong on a picture of the part, and send it back. Optionally
-the Creality Print and Bambu Studio slicers are built in too, so Claude can check that the part
+the Creality Print and Bambu Studio slicers are built in too, so the AI can check that the part
 prints on your printer, and a stress check that tells whether it holds a load.
 
 ## Don't describe the mistake. Circle it.
@@ -14,15 +15,16 @@ prints on your printer, and a stress check that tells whether it holds a load.
 *"The slot on the right, no, the other one, a bit wider"* is a tedious way to correct a 3D part.
 Here you draw on it:
 
-[![Left: a picture of the part with a red circle and the label "1 mm wider". Right: the part after the rework, with the wider channel and a smaller fillet](doc/images/review-rework.png)](doc/review-panel.md)
+[![Left: a picture of the part with a red circle and the label "1 mm wider", and a green circle around a screw hole that stays. Right: the part after the rework, with the wider channel and a smaller fillet](doc/images/review-rework.png)](doc/review-panel.md)
 
-- **Claude asks before it calls the work done.** You get a summary and pictures of the part, right
+- **The AI asks before it calls the work done.** You get a summary and pictures of the part, right
   next to the model.
-- **Mark, rate, comment.** Circle the spot, pin a note to it, reject a single step and say why.
-- **Send it, and Claude carries on by itself.** Your marks and notes arrive in the chat, Claude
+- **Mark, rate, comment.** Circle the spot in one of eight colours, pin a note to it, reject a single step and say why.
+- **Send it, and the AI carries on by itself.** Your marks and notes arrive in the chat, the AI
   reworks the part and asks again, until you accept.
-- **Speak up any time.** Turn the model, capture the view, mark it. Claude gets it with your next
-  message.
+- **Speak up any time.** Turn the model, capture the view, mark it, and say "see my
+  feedback" in the chat.
+- **Works with the AI you use.** Claude Code, GitHub Copilot or an Ollama model on your own machine.
 - **Nothing gets lost.** Every review is saved with its pictures in the project, ready to commit.
 
 It is part of the image, there is nothing extra to install. **[See how it works, with screenshots](doc/review-panel.md)**
@@ -40,19 +42,20 @@ The container wires five things together:
 2. **SolidCraft's built-in MCP server** (`solidcraft-cli mcp`). It attaches to the running app, so
    every change the agent makes shows up in the desktop tab. With no app running it falls back to a
    headless session.
-3. **A web console for Claude Code**: [code-server](https://github.com/coder/code-server) (VS Code
-   in the browser) with the `Anthropic.claude-code` extension, plus Thingraph's CAD Viewer and
-   GCode Viewer extensions to look at parts and toolpaths, and a PDF viewer. The workspace it opens already
-   registers both MCP servers.
+3. **A web console for your AI assistant**: [code-server](https://github.com/coder/code-server)
+   (VS Code in the browser) with Claude Code, GitHub Copilot Chat and, if you want, the models of an
+   Ollama server; plus Thingraph's CAD Viewer and GCode Viewer extensions to look at parts and
+   toolpaths, and a PDF viewer. The workspace it opens already registers the MCP servers for all of
+   them. See [Choose your AI](#choose-your-ai).
 4. **Slicers with an MCP server (optional, off by default)**:
    [Creality Print](https://github.com/CrealityOfficial/CrealityPrint) (`crealityprint`) and
    [Bambu Studio](https://github.com/bambulab/BambuStudio) (`bambustudio`). Neither has an MCP
-   server of its own, so this repository adds a small one around their console mode. Claude uses
+   server of its own, so this repository adds a small one around their console mode. The AI uses
    it to slice an exported part for a given printer and read back whether it fits, whether the
    settings are valid, and the print time and filament use.
 
 5. **The SolidCraft panel**, an extension for the web console written for this repository: the
-   SolidCraft desktop as a tab next to your files, the list of steps Claude takes in the CAD app,
+   SolidCraft desktop as a tab next to your files, the list of steps the AI takes in the CAD app,
    the slicer and the stress check, and the review. See
    [SolidCraft panel, steps and review](#solidcraft-panel-steps-and-review).
 
@@ -60,7 +63,7 @@ All five run in the same container as the same user, so the MCP server reaches t
 `localhost` and no cross-container networking is needed.
 
 > This is an unofficial community project. It is not affiliated with or endorsed by Anthropic,
-> Tangency Labs, Creality, Bambu Lab, LinuxServer.io or Coder.
+> GitHub, Microsoft, Ollama, Tangency Labs, Creality, Bambu Lab, LinuxServer.io or Coder.
 
 ## Requirements
 
@@ -70,7 +73,8 @@ All five run in the same container as the same user, so the MCP server reaches t
 - Docker with the Compose plugin, or Podman with `podman-compose`.
 - Internet access during the build and on first start (the console's extensions are downloaded
   then).
-- A Claude account to log in to Claude Code.
+- One of: a Claude account (Claude Code), a GitHub account with Copilot, or an Ollama server with a
+  model that can use tools.
 - About 4.9 GB of disk space for the image (about 6.4 GB with both slicers, 0.3 GB more with the
   stress check).
 
@@ -83,38 +87,45 @@ docker compose up -d --build      # or: podman-compose up -d --build
 ```
 
 The first build takes a few minutes. Then open `http://localhost:8080/`: the web console (VS Code
-Web) with Claude Code, and the SolidCraft desktop as a tab in it. There is no second address.
+Web) with the AI assistants, and the SolidCraft desktop as a tab in it. There is no second address.
 
-### Connect Claude Code to SolidCraft
+### Choose your AI
 
-1. Open the web console on port 8080. It opens `/config/workspace`, which contains a `.mcp.json`
-   registering the `solidcraft` and `review` MCP servers (and `crealityprint` / `bambustudio` /
-   `fem` if you built them in). The SolidCraft desktop opens as a tab; if you closed it, the speech bubble
-   in the activity bar on the left brings it back (*Open SolidCraft*).
-2. Open a terminal (``Ctrl+` ``), run `claude` and log in (once; the login is kept in the volume).
-3. Approve the MCP servers when asked. `claude mcp list` shows
-   "Pending approval" until you do.
-4. Ask for something, e.g. *"create a 40×20×10 mm block with a 6 mm hole through the middle"*, and
-   watch it happen in the SolidCraft tab. Drag the tab to the side to see it next to Claude.
+The web console opens `/config/workspace`, which contains a `.mcp.json` registering the `solidcraft`
+and `review` MCP servers (and `crealityprint` / `bambustudio` / `fem` if you built them in). All
+assistants read it, so there is nothing to connect:
+
+| AI | How to start |
+|---|---|
+| **Claude Code** | Click the spark in the activity bar and log in, or open a terminal (``Ctrl+` ``) and run `claude`. Approve the MCP servers when asked. |
+| **GitHub Copilot** | Open the chat (`Ctrl+Alt+I`) and sign in with GitHub. |
+| **Ollama** | Set `OLLAMA_URL` in `.env` and recreate the container. Then open the same chat, pick your model and the agent **solidcraft**. No account needed. |
+
+Then ask for something, e.g. *"create a 40×20×10 mm block with a 6 mm hole through the middle"*, and
+watch it happen in the SolidCraft tab. If you closed that tab, the speech bubble in the activity bar
+brings it back (*Open SolidCraft*).
+
+**[Setup and limits of each AI: doc/ai-assistants.md](doc/ai-assistants.md)**, including how the
+container reaches an Ollama server on your machine.
 
 ### SolidCraft panel, steps and review
 
 The speech bubble with the cube in the activity bar opens the SolidCraft panel:
 
-- **Steps.** Every command Claude runs in SolidCraft, every slicer run and every stress check
+- **Steps.** Every command the AI runs in SolidCraft, every slicer run and every stress check
   appears as it happens, green or red, with what was sent and what came back.
-- **Review.** When Claude has finished a piece of work it asks for your review instead of just
+- **Review.** When the AI has finished a piece of work it asks for your review instead of just
   saying "done". You rate the steps with 👍 / 👎, give a reason for a rejected one, and choose
-  *Accept* or *Rework*. Claude gets that back and continues.
-- **Marks on pictures.** Click a picture of the part and draw on it: a red circle around a spot,
-  an arrow, a numbered label with a note ("2 mm higher"). Claude receives the marked picture and
+  *Accept* or *Rework*. The AI gets that back and continues.
+- **Marks on pictures.** Click a picture of the part and draw on it, in eight colours: a circle around a
+  spot, an arrow, a numbered label with a note ("2 mm higher"). The AI receives the marked picture and
   the notes.
 - **Feedback at any time.** Turn the model to a spot, press *Capture view*, mark it and send it.
-  Claude gets it with your next message.
+  Then say "see my feedback" in the chat.
 - **Several projects at once.** Steps, reviews and feedback are kept apart by project (the nearest
   Git repository, also in subfolders). A list at the top of the panel switches between them, and
-  feedback reaches only sessions working on that project. All sessions share one SolidCraft app;
-  the guide says how Claude addresses its own design in it.
+  feedback reaches only chats working on that project. All chats share one SolidCraft app;
+  the guide says how the AI addresses its own design in it.
 
 Each review is saved with its pictures in the `reviews/` folder of the project.
 
@@ -122,8 +133,8 @@ Each review is saved with its pictures in the `reviews/` folder of the project.
 up your review. The reference for the server behind it is
 [rootfs/opt/review-mcp/GUIDE.md](rootfs/opt/review-mcp/GUIDE.md).
 
-How it is put together: a Claude Code hook writes each tool call of the CAD servers to a file the
-panel watches; the `review` MCP server hands Claude's request to the panel and waits for your
+How it is put together: a small pass-through in front of the CAD servers (`tap.py`) writes each tool
+call to a file the panel watches, whichever AI made it; the `review` MCP server hands the AI's request to the panel and waits for your
 answer; the desktop tab shows the Selkies stream through the web console's own proxy
 (`/proxy/3000/`). Nothing of this leaves the container.
 
@@ -136,7 +147,7 @@ This needs at least one slicer in the image. They are off by default: set
 
 Once a part exists, ask for the check and name your printer, e.g. *"export the part as STL and
 check that it prints on a K1C with a 0.4 nozzle in PETG"* or *"... on a Bambu Lab A1 in PLA"*.
-Claude exports the part from SolidCraft and slices it with the slicer for that printer. Each
+The AI exports the part from SolidCraft and slices it with the slicer for that printer. Each
 slicer has its own MCP server, `crealityprint` (Creality printers) and `bambustudio` (Bambu Lab
 printers), with the same tools:
 
@@ -293,62 +304,77 @@ read the results, what to do about errors.
 | (no server: tools for own calculations) | [rootfs/opt/python-tools/GUIDE.md](rootfs/opt/python-tools/GUIDE.md) | `mcp-guides/python-tools.md` |
 
 The copies in the workspace are there for the servers that are built in and are refreshed on every
-start, so do not edit them. Claude can read the guides too (MCP resource `guide://usage`): just ask
+start, so do not edit them. The AI can read the guides too (MCP resource `guide://usage`): just ask
 *"how do I use the fem server?"*.
 
 ### Tools for own calculations
 
-Claude Code cannot install anything in the container (no root, no `pip`), so a set of tools for
+The AI cannot install anything in the container (no root, no `pip`), so a set of tools for
 checks that no MCP server covers is always in the image: `unzip`/`zip` (3MF files), `admesh` (STL
 check and repair) and the Python libraries trimesh, shapely, NumPy, SciPy, SymPy, pint,
 uncertainties, lmfit, meshio and matplotlib. Ask for things like *"how large is the cross-section
 at the thinnest spot, and what stress do 40 N cause there?"* or *"plot the deflection over the
 load"*.
 
-So that Claude knows what is there, the first start puts a `CLAUDE.md` into the workspace that
+So that the AI knows what is there, the first start puts an `AGENTS.md` into the workspace that
 points to the guides. It is created once and yours to change; delete it to get a fresh one.
 
 ### Projects and version history
 
-Git is in the image, and Claude keeps each project under version control: one folder per project in
-the workspace, each with its own local repository. How a project is set up, when Claude commits and
+Git is in the image, and the AI keeps each project under version control: one folder per project in
+the workspace, each with its own local repository. How a project is set up, when the AI commits and
 what is ignored is written down in a skill, `new-project`
 ([rootfs/opt/project-skill/SKILL.md](rootfs/opt/project-skill/SKILL.md)), that every start puts
-into `.claude/skills/new-project/` of the workspace. In short:
+into `.agents/skills/new-project/` of the workspace. In short:
 
-- A new project gets a `.gitignore`, a `.gitattributes`, a `CLAUDE.md` with its state, and fixed
+- A new project gets a `.gitignore`, a `.gitattributes`, an `AGENTS.md` with its state, and fixed
   names for its subfolders (`print/`, `reference/`, `preview/`, ...).
-- Claude commits after each finished step and sets a tag before a larger change
+- The AI commits after each finished step and sets a tag before a larger change
   (`before-<change>`), for a printed state (`printed-YYYY-MM-DD`) and for an approved one (`v1`).
   Tags take the place of copies of the design file.
 - Ignored are SolidCraft's lock files and `.sc.bak` backups, scratch folders, G-code, FEM results,
   archives and local settings. Designs, exported parts and pictures are committed.
 - A project without a remote stays local. If a project has one (you cloned it or added a remote),
-  Claude notices, asks once whether to push after every commit, only when told or never, and
+  the AI notices, asks once whether to push after every commit, only when told or never, and
   keeps to that. It never force-pushes. The container holds no Git credentials unless you put
   them there.
 
 The skill is refreshed on every start, so do not edit it. Your own rules (other folder names,
-commit messages in your language, a remote) go into the workspace's `CLAUDE.md`; they win.
-Projects that exist already are left alone until you ask Claude to put one under Git.
+commit messages in your language, a remote) go into the workspace's `AGENTS.md` (or `CLAUDE.md`); they win.
+Projects that exist already are left alone until you ask the AI to put one under Git.
 
 Commits are made as "SolidCraft Workspace" unless you set `GIT_USER_NAME` and `GIT_USER_EMAIL` in
 `.env` before the first start, or run `git config --global user.name "..."` in the web console's
 terminal. `git diff` shows the changes of a `.sc` file as text (`solidcraft-cli textconv`).
 
-### Share skills
+### Share skills, agents and instructions
 
-Skills you or Claude wrote for this workspace (`.claude/skills/`) can be shared through a Git
-repository, with other people or between your own machines. Create an empty repository, private or
-public, and either set `SKILLS_REPO` in `.env` and recreate the container, or run in the web
-console's terminal:
+Teach the AI once, use it everywhere. What you or the AI wrote for this workspace is kept in one
+folder, `.agents/`, for all assistants:
+
+| What | File |
+|---|---|
+| **Skills**: how a task is done, e.g. your rules for snap fits | `skills/<name>/SKILL.md` |
+| **Agents**: a role with instructions of its own, e.g. a print checker | `agents/<name>.md` |
+| **Instructions**: rules that always apply, or to certain files | `instructions/<name>.md` |
+
+Each AI looks for these in a place and form of its own. The command `ai-sync` takes care of that, at
+every start and after every `skills-git` command: it links the skills and writes the agents and
+instructions to `.claude/` and `.github/`. So edit the files in `.agents/`, not those. It never
+touches files of your own there. After an edit by hand, run `ai-sync` in the terminal.
+[rootfs/opt/skills-git/SKILL.md](rootfs/opt/skills-git/SKILL.md) shows how such a file looks.
+
+The folder can be shared through one Git repository, with other people or between your own machines.
+Create an empty repository, private or public, and either set `SKILLS_REPO` in `.env` and recreate
+the container, or run in the web console's terminal:
 
 ```bash
-skills-git connect git@github.com:me/my-skills.git   # connect, get the skills in it
-skills-git push snap-fit enclosure                   # share these two skills
-skills-git push                                      # upload changes of the shared ones
-skills-git pull                                      # get the changes of the others
-skills-git status                                    # shared, changed, or only here
+skills-git connect git@github.com:me/my-skills.git       # connect, get what is in it
+skills-git push snap-fit enclosure                       # share these two skills
+skills-git push agents/print-checker instructions/units  # an agent and an instruction
+skills-git push                                          # upload changes of everything shared
+skills-git pull                                          # get the changes of the others
+skills-git status                                        # shared, changed, or only here
 ```
 
 To try out a change without touching what the others get, use a branch:
@@ -361,27 +387,33 @@ skills-git branch main               # back again
 skills-git merge thinner-clips       # take the changes over, then skills-git push
 ```
 
-The folder always holds the skills of the active branch, and Claude uses those; start a new Claude
-session after changing it. The branch stays active across restarts of the container. Skills that
-are not shared are the same on every branch. Instead of `merge` you can open a pull request at the
-Git host. Delete a branch there as well.
+The folder always holds the files of the active branch; start a new chat after changing it. The
+branch stays active across restarts of the container. What is not shared is the same on every
+branch. Instead of `merge` you can open a pull request at the Git host. Delete a branch there as
+well.
 
-Or ask Claude, e.g. *"share the skill snap-fit"*. Good to know:
+Or ask the AI, e.g. *"share the skill snap-fit"*. Good to know:
 
-- **Only what you name is uploaded.** The other skills stay local. Look through a skill first,
-  scripts included: what was pushed once stays in the history.
-- **With `SKILLS_REPO`, the skills in the repository are fetched on every start.** Skills are
-  instructions Claude follows, and scripts it runs. Connect only to a repository you trust.
+- **Only what you name is uploaded.** The rest stays local. Look through it first, scripts included:
+  what was pushed once stays in the history.
+- **With `SKILLS_REPO`, the content of the repository is fetched on every start.** The AI follows
+  these instructions and runs their scripts. Connect only to a repository you trust.
 - **Private repositories, and every push, need access.** For an SSH address, `skills-git key`
   creates a key and shows its public half; register it at the Git host as a deploy key of that one
   repository, with write access if you want to push. The key lies in `solidcraft-config/.ssh`, and
-  Claude Code can use it. The host's own key is accepted on first contact.
-- **Nothing local is overwritten.** If the same skill was changed here and in the repository in
-  the same place, the command stops and says so.
-- `skills-git disconnect` ends the connection; the skills stay. Empty `SKILLS_REPO` as well.
+  the AI can use it. The host's own key is accepted on first contact.
+- **Nothing local is overwritten.** If the same file was changed here and in the repository in the
+  same place, the command stops and says so.
+- `skills-git disconnect` ends the connection; the files stay. Empty `SKILLS_REPO` as well.
 
-Each skill is one folder with a `SKILL.md` at the top level of the repository. The skills of the
-image, `new-project` and `share-skills`, are left out.
+**A repository from an earlier version** has its skills at the top level. It keeps working for
+skills. `skills-git migrate`, then `skills-git push`, moves them into `skills/` in one commit and
+makes room for agents and instructions. Everyone who uses the repository needs this version of the
+container then. Earlier versions kept the skills in `.claude/skills`; the first start moves them,
+with a copy in `solidcraft-config/backup/`.
+
+What comes with the image (the skills `new-project` and `share-skills`, the agent `solidcraft`) is
+left out.
 
 ## Configuration
 
@@ -392,12 +424,13 @@ Copy `.env.example` to `.env` to change any of these. All are optional.
 | `BIND_ADDRESS` | `127.0.0.1` | Address the web console is published on. `0.0.0.0` exposes it to the network and then requires `PASSWORD`; read [Security](#security) first. |
 | `PASSWORD` | *(empty)* | Password for the console, which the desktop is part of. Required unless `BIND_ADDRESS` is loopback. |
 | `ALLOW_NO_PASSWORD` | `false` | Skip the password requirement, e.g. behind an authenticating reverse proxy. |
-| `CONSOLE_PORT` | `8080` | Host port of the Claude Code web console. |
+| `CONSOLE_PORT` | `8080` | Host port of the web console. |
 | `GPU_DEVICE` | *(empty)* | Render node of a host GPU (AMD or Intel, Linux host), e.g. `/dev/dri/renderD128`. Empty = software rendering; see [Rendering](#rendering). No rebuild needed. |
 | `PUID` / `PGID` | `1000` | User and group the apps run as inside the container. |
 | `TZ` | `Etc/UTC` | Timezone. |
 | `GIT_USER_NAME` / `GIT_USER_EMAIL` | `SolidCraft Workspace` / `workspace@localhost` | Author of the commits in the projects' repositories. Applied only while Git in the container has no name set. |
-| `SKILLS_REPO` | *(empty)* | Git repository the workspace's skills are shared through; see [Share skills](#share-skills). |
+| `SKILLS_REPO` | *(empty)* | Git repository the workspace's skills, agents and instructions are shared through; see [Share skills, agents and instructions](#share-skills-agents-and-instructions). |
+| `OLLAMA_URL` | *(empty)* | Ollama server whose models the VS Code chat offers, as seen from inside the container; see [doc/ai-assistants.md](doc/ai-assistants.md#ollama). No rebuild needed. |
 | `SOLIDCRAFT_VERSION` | `0.62.0` | SolidCraft release installed at build time (`latest` = newest; newer releases are untested here). The package is checked against the release's `SHA256SUMS.txt`. Rebuild after changing it. |
 | `INSTALL_CREALITY_PRINT` | `false` | Build Creality Print and its MCP server into the image (about 0.5 GB). Rebuild after changing it. |
 | `INSTALL_FEM` | `false` | Build the stress check and warping simulation (Gmsh, NumPy, SciPy) and its MCP server into the image (about 0.3 GB). Rebuild after changing it. |
@@ -406,14 +439,14 @@ Copy `.env.example` to `.env` to change any of these. All are optional.
 ### Your data
 
 Everything persistent lives in `solidcraft-config/` next to the compose file, bind-mounted to
-`/config`: the Claude Code login, app settings, code-server data and your designs
+`/config`: the logins of the AI assistants, app settings, code-server data and your designs
 (`solidcraft-config/workspace/`). It survives `compose down` and rebuilds, and it is excluded from
 git and from the image build. Back it up like any other project folder.
 
 With rootless Podman the files in it belong to a sub-UID of your user, not to you. So that you can
 still put files into `solidcraft-config/workspace/` and change those in it, the container gives you
 write access to that folder on every start (an ACL; the rest of `solidcraft-config/`, with the
-Claude login, stays read-only or closed for you). Two things to know:
+logins, stays read-only or closed for you). Two things to know:
 
 - Copy files into it (`cp`), do not move them (`mv`): a moved file keeps its old permissions and
   SELinux label, and the container may not be able to read it until the next start.
@@ -447,7 +480,7 @@ image:
    it names your card and `"tier": "hardware"`; `llvmpipe` means software rendering.
 
 The desktop and the video stream to your browser then use the GPU as well. While no browser shows
-the SolidCraft tab, the desktop draws only rarely, so Claude's screenshots of the window take a
+the SolidCraft tab, the desktop draws only rarely, so the AI's screenshots of the window take a
 second or two.
 
 To go back, empty `GPU_DEVICE` and run `docker compose up -d` again.
@@ -462,8 +495,8 @@ Where it does not help:
 
 ## Security
 
-Whoever reaches the web console controls the desktop and a Claude Code session logged in to your
-account, so the defaults are conservative:
+Whoever reaches the web console controls the desktop and the AI assistants logged in to your
+accounts, so the defaults are conservative:
 
 - **Loopback only.** The port is published on `127.0.0.1` unless you set `BIND_ADDRESS`.
 - **One door.** Only the web console is published. The desktop's web server listens on loopback
@@ -475,16 +508,17 @@ account, so the defaults are conservative:
   authentication, set `ALLOW_NO_PASSWORD=true` instead.
 - **No root inside the container.** The base image gives user `abc` password-less `sudo`;
   `DISABLE_SUDO=true` turns that off and `no-new-privileges` stops `sudo`, `su` and other setuid
-  programs from raising privileges, so neither the console nor Claude Code can become root.
+  programs from raising privileges, so neither the console nor the AI can become root.
 - **Reduced capabilities.** `NET_RAW`, `MKNOD`, `AUDIT_WRITE`, `SYS_CHROOT` and `SETFCAP` are
   dropped, the default seccomp profile stays on and the process count is capped (`pids_limit`).
-- **No GPU by default.** `GPU_DEVICE` gives the container, and so Claude Code, access to the host's
+- **No GPU by default.** `GPU_DEVICE` gives the container, and so the AI, access to the host's
   GPU driver in the kernel. Only the one render node is passed through, not the display outputs
   (`/dev/dri/card*`).
 - **Pinned, verified downloads.** SolidCraft (pinned to `0.62.0`, checked against the release's
   `SHA256SUMS.txt`) and code-server (pinned, checked against the release asset's SHA-256) are
   installed from `.deb` files; no install script is piped into a shell. Creality Print and
-  Bambu Studio are each one pinned AppImage, checked against the release asset's SHA-256. Node.js comes from the signed apt
+  Bambu Studio are each one pinned AppImage, and Ollama's extension a pinned package from its GitHub
+  release, all checked against the release asset's SHA-256. Node.js comes from the signed apt
   repository already configured in the base image.
 
 The password travels in plain HTTP. Off your own machine, keep the container on a
@@ -495,10 +529,11 @@ per-launch token. The MCP server may only touch files in `/config/workspace`, pl
 designs it opens or saves and SolidCraft's recovery folder; change the `--allow-path` argument in
 `rootfs/custom-cont-init.d/10-solidcraft-mcp.sh` to widen that.
 
-The panel's parts open no network connection either: the extension, the `review` server and the
-Claude Code hook (`/etc/claude-code/managed-settings.json`, system-wide, so none of your own
-settings files is changed) exchange files in `/config/.local/state/solidcraft-panel`. The hook
-records the calls of the CAD servers only, with pictures left out. `review` reads pictures from
+The panel's parts open no network connection either: the extension, the `review` server, the
+pass-through in front of the CAD servers (`tap.py`) and a hook for Claude Code
+(`/etc/claude-code/managed-settings.json`, system-wide, so none of your own settings files is
+changed) exchange files in `/config/.local/state/solidcraft-panel`. The pass-through records the
+calls of the CAD servers only, with pictures left out. `review` reads pictures from
 `/config/workspace` only.
 
 The slicer MCP server is three Python files using only the standard library. It reads models
@@ -517,7 +552,7 @@ solidcraft-mcp-console/
 ├── Dockerfile                    # Selkies base + SolidCraft .deb + Node.js + code-server .deb + Claude Code CLI + optional slicers
 ├── compose.yml                   # ports, volume, environment
 ├── .env.example                  # optional settings
-├── doc/                          # guide to the SolidCraft panel, with screenshots
+├── doc/                          # guides: the SolidCraft panel (with screenshots), the AI assistants
 └── rootfs/
     ├── opt/slicer-mcp/                          # MCP server around the slicers' console mode
     │   ├── server.py                            #   tools, presets, running the slicer
@@ -531,30 +566,34 @@ solidcraft-mcp-console/
     │   └── GUIDE.md                             #   how to use it
     ├── opt/python-tools/                        # no server: the tools for own calculations
     │   ├── GUIDE.md                             #   what is installed, examples
-    │   └── CLAUDE.md                            #   copied to the workspace once, points Claude Code to the guides
-    ├── opt/review-mcp/                          # the review: Claude asks, the user answers in the panel
+    │   └── AGENTS.md                            #   copied to the workspace once, points the AI to the guides
+    ├── opt/review-mcp/                          # steps and review: the AI works and asks, the user answers in the panel
     │   ├── server.py                            #   MCP server: request_review, pending_feedback
-    │   ├── hook.py                              #   Claude Code hook: records the steps, announces waiting feedback
+    │   ├── tap.py, steps.py                     #   pass-through in front of the CAD servers: records the steps for any AI
+    │   ├── hook.py                              #   Claude Code hook: announces waiting feedback
     │   ├── managed-settings.json                #   registers the hook, copied to /etc/claude-code
     │   └── GUIDE.md                             #   how to use panel and server
     ├── opt/solidcraft-panel/                    # code-server extension: desktop tab, steps, review, marking pictures
     │   ├── extension/                           #   plain JavaScript, no build step, no dependencies
     │   └── build_vsix.py                        #   packs it at image build
-    ├── opt/project-skill/                       # Claude Code skill "new-project": project layout, Git, ignore rules
+    ├── opt/project-skill/                       # skill "new-project": project layout, Git, ignore rules
     │   ├── SKILL.md                             #   the rules
-    │   ├── template/                            #   .gitignore, .gitattributes and CLAUDE.md of a new project
+    │   ├── template/                            #   .gitignore, .gitattributes and AGENTS.md of a new project
     │   └── scripts/new_project.sh               #   creates the folder and the repository
-    ├── opt/skills-git/                          # sharing skills through a Git repository
+    ├── opt/ai-sync/                             # skills, agents and instructions for every AI
+    │   ├── ai-sync                              #   the command: from .agents to the folders each AI reads
+    │   └── agents/solidcraft.md                 #   agent with the CAD tools only, for small models
+    ├── opt/skills-git/                          # sharing them through a Git repository
     │   ├── skills-git                           #   the command
-    │   └── SKILL.md                             #   skill "share-skills", explains it to Claude Code
+    │   └── SKILL.md                             #   skill "share-skills", explains it to the AI
     ├── defaults/                              # autostart SolidCraft, right-click menu
-    ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions, installs the extensions and the panel, puts the guides and the skill into the workspace, Git defaults
+    ├── custom-cont-init.d/10-solidcraft-mcp.sh  # on every start: password check, writes .mcp.json, installs the extensions and the panel, puts the guides, skills and agents into the workspace, Git defaults
     └── custom-services.d/code-server            # runs code-server as a supervised service
 ```
 
 On start, SolidCraft launches in the Selkies desktop. The image sets `SOLIDCRAFT_CONTROL_PORT=27878`,
 which makes the app open its control channel (off by default since SolidCraft 0.62) and write the
-port and a token under `/config/.local/share/solidcraft/control`. Claude Code starts
+port and a token under `/config/.local/share/solidcraft/control`. The AI starts
 `solidcraft-cli mcp` from the workspace's `.mcp.json`; the CLI reads those files and bridges to the
 running app. If the app is closed, the CLI works on a session of its own without a window.
 
@@ -569,14 +608,15 @@ and the plate check from the G-code.
 
 - **Is the app up?** `docker exec solidcraft-mcp-console cat /config/.local/share/solidcraft/control/current.port`
   prints the control port (27878) once SolidCraft is running.
-- **Claude's changes do not show up in the SolidCraft window.** The MCP server then runs without
+- **The AI's changes do not show up in the SolidCraft window.** The MCP server then runs without
   the app. Check the line above; if the file is missing, the app is closed or was started without
   `SOLIDCRAFT_CONTROL_PORT`. Start it again from the desktop's right-click menu.
 - **The SolidCraft tab is empty or asks for a login.** Reload the web console. The tab loads
   `/proxy/3000/` of the console; if you put a reverse proxy in front, it has to pass WebSockets and
   that path through.
-- **The panel shows no steps.** The steps come from a Claude Code hook; start a new Claude session
-  after updating the container. `cat /etc/claude-code/managed-settings.json` shows the hook.
+- **The panel shows no steps.** The steps are written down by `tap.py`, which the workspace's
+  `.mcp.json` puts in front of the CAD servers. Start a new chat after updating the container, so
+  that the servers are started anew.
 - **Port 3001 no longer answers.** The desktop is a tab of the web console now (port 8080).
   Remove `DESKTOP_PORT` from your `.env` and the port line from an older `compose.yml`.
 - **The container does not start after setting `GPU_DEVICE`.** The device does not exist on the host;
@@ -589,8 +629,9 @@ and the plate check from the G-code.
 - **`skills-git` reports a timeout on port 22 of github.com.** The network blocks SSH. GitHub also
   answers on port 443: put `Host github.com`, `HostName ssh.github.com`, `Port 443` and
   `HostKeyAlias github.com` (one per line) into `/config/.ssh/config` in the container.
-- **Claude does not see the MCP server.** Run `claude mcp list` in `/config/workspace`. "Pending
-  approval" means you still have to approve it in Claude Code.
+- **The AI does not see the MCP server.** For Claude Code, run `claude mcp list` in `/config/workspace`. "Pending
+  approval" means you still have to approve it there. In the VS Code
+  chat, *MCP: List Servers* in the command palette shows the servers and starts them.
 - **The PDF viewer is listed as "disabled ... defined to run only in code-server for the
   Desktop".** The start script adds `"remote.extensionKind": {"tomoki1207.pdf": ["workspace"]}` to
   the console's user settings, which makes it run. If your settings file has comments in it, the
@@ -617,5 +658,5 @@ and the plate check from the G-code.
 ## License
 
 The files in this repository are released under the [MIT License](LICENSE). SolidCraft,
-Creality Print, Bambu Studio, Gmsh, NumPy, SciPy, the LinuxServer.io base image, code-server, Claude Code and its extension are separate projects under
+Creality Print, Bambu Studio, Gmsh, NumPy, SciPy, the LinuxServer.io base image, code-server, Claude Code, GitHub Copilot Chat and the extensions are separate projects under
 their own licenses and terms; building the image downloads them from their publishers.

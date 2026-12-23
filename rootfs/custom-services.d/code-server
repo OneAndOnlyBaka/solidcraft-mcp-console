@@ -1,8 +1,8 @@
 #!/usr/bin/with-contenv bash
 # Long-running custom service (linuxserver custom-services.d hook): the web
-# console for Claude Code, i.e. VS Code Web with the Anthropic.claude-code
-# extension (installed by 10-solidcraft-mcp.sh) opened on the shared
-# /config/workspace folder, right next to the SolidCraft desktop web GUI on :3000.
+# console for the AI assistants, i.e. VS Code Web with their extensions
+# (installed by 10-solidcraft-mcp.sh) opened on the shared /config/workspace
+# folder, right next to the SolidCraft desktop web GUI on :3000.
 export HOME=/config
 
 mkdir -p /config/.local/share/code-server /config/workspace

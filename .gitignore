@@ -1,5 +1,5 @@
 # --- Private runtime data -------------------------------------------------
-# The bind-mounted /config volume: Claude Code login, SSL key, app settings,
+# The bind-mounted /config volume: logins of the AI assistants, SSL key, app settings,
 # code-server data and the whole CAD workspace. Never commit this.
 /solidcraft-config/
 /config/

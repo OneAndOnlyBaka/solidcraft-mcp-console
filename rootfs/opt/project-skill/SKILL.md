@@ -6,7 +6,7 @@ description: How a CAD project in this workspace is set up, kept under Git and w
 # Projects in this workspace
 
 This skill comes with the container image and is refreshed on every start, so do not edit it.
-Rules in the workspace's `CLAUDE.md` are the user's own and win over this skill (other folder
+Rules in the workspace's `AGENTS.md` (or `CLAUDE.md`) are the user's own and win over this skill (other folder
 names, another language for commit messages, when to push).
 
 ## Set up a project
@@ -15,22 +15,24 @@ One folder per project, directly in the workspace, with a Git repository of its 
 itself is not a repository.
 
 ```bash
-sh /config/workspace/.claude/skills/new-project/scripts/new_project.sh tablet-stand TabletStand
+sh /config/workspace/.agents/skills/new-project/scripts/new_project.sh tablet-stand TabletStand
 ```
 
-The script creates the folder with `.gitignore`, `.gitattributes` and a `CLAUDE.md`, and makes the
-first commit on `main`. It stops if the folder exists.
+The script creates the folder with `.gitignore`, `.gitattributes`, an `AGENTS.md` and a
+`CLAUDE.md` that only includes it (for Claude Code), and makes the first commit on `main`. It stops
+if the folder exists.
 
 - Folder name: lower case with hyphens (`tablet-stand`).
 - Main design: `PascalCase.sc` in the project folder, one per assembly. Create and save it in
   SolidCraft after the script has run.
-- `<project>/CLAUDE.md` holds the state of the project: main file, parts, the parameters that
+- `<project>/AGENTS.md` holds the state of the project: main file, parts, the parameters that
   matter, what the user decided, what is open. Update it with the design and commit both together.
-  Add one line with the project's name and purpose to the workspace's `CLAUDE.md`, nothing more.
+  Add one line with the project's name and purpose to the workspace's `AGENTS.md`, nothing more.
+  An older project has only a `CLAUDE.md`: read and update that one instead.
 
-Several projects can be in work at once, each in a Claude session of its own. They share one
+Several projects can be in work at once, each in a chat of its own. They share one
 SolidCraft app, so pass `document` with the path of your design in every `call_command` and `batch`
-instead of using `execute` (see `mcp-guides/review.md`, "For Claude").
+instead of using `execute` (see `mcp-guides/review.md`, "For the AI").
 
 Subfolders have fixed names. Create one when its first file arrives, not before:
 
@@ -65,7 +67,7 @@ Before a commit:
    before adding it.
 
 One commit holds what belongs together: the `.sc`, the files exported from it and the project's
-`CLAUDE.md`. Write the message in the language the user works in: a summary line of at most 72
+`AGENTS.md`. Write the message in the language the user works in: a summary line of at most 72
 characters, then what changed and why, with the parameters and their new values.
 
 A tag marks a state worth returning to. It replaces copies of the design: do not create
@@ -99,9 +101,9 @@ git remote -v && git status -sb
 - **No remote:** the project is local. Do not add one and do not push; if the user asks for a
   remote, add the URL they give you.
 - **A remote exists** (the project was cloned, or the user added one): the user may want the
-  commits there. Look in `<project>/CLAUDE.md` for what they decided. If nothing is written down,
+  commits there. Look in `<project>/AGENTS.md` for what they decided. If nothing is written down,
   ask once: push after every commit, push only when told, or never. Write the answer into
-  `<project>/CLAUDE.md` under "Decisions" and follow it from then on.
+  `<project>/AGENTS.md` under "Decisions" and follow it from then on.
 
 When pushing:
 

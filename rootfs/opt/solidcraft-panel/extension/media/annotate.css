@@ -9,7 +9,8 @@ button { font: inherit; color: var(--vscode-button-secondaryForeground); backgro
 button:hover { background: var(--vscode-button-secondaryHoverBackground); }
 button.on { outline: 2px solid var(--vscode-focusBorder); }
 button.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
-button.color { width: 22px; height: 22px; padding: 0; border-radius: 50%; }
+button.color { width: 22px; height: 22px; padding: 0; border-radius: 50%;
+  border: 1px solid #8889; }
 .stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 10px; position: relative; }
 canvas { max-width: 100%; max-height: 100%; cursor: crosshair; background: #0003; touch-action: none; }
 .label-box { position: absolute; display: flex; gap: 4px; padding: 4px; background: var(--vscode-editorWidget-background);

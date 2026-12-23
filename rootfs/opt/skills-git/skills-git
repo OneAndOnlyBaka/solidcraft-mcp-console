@@ -1,36 +1,46 @@
 #!/bin/bash
-# Shares the Claude Code skills of the workspace through a Git repository.
-# The folder .claude/skills itself is the repository's work tree. Nothing is
-# uploaded that was not named in a "push" before, and no command here loses
-# a local change: where local and shared state differ, it stops. Changing the
-# branch swaps the shared skills in the folder; the others stay in Git.
+# Shares the skills, agents and instructions of the workspace through a Git
+# repository. The folder .agents itself is the repository's work tree, with
+# skills/, agents/ and instructions/ in it. Nothing is uploaded that was not
+# named in a "push" before, and no command here loses a local change: where
+# local and shared state differ, it stops. Changing the branch swaps the shared
+# files in the folder; the others stay in Git.
+#
+# Repositories from before agents and instructions could be shared have the
+# skills at their top level. They keep working, with .agents/skills as the work
+# tree, until "migrate" moves the skills into skills/.
 set -u
 
-SKILLS_DIR="${SKILLS_DIR:-/config/workspace/.claude/skills}"
+AGENTS_DIR="${AGENTS_DIR:-/config/workspace/.agents}"
+SKILLS_DIR="${AGENTS_DIR}/skills"
 SSH_KEY="${HOME_DIR:-/config}/.ssh/skills-git"
 IMAGE_SKILLS="new-project share-skills"   # come with the image, never shared
+IMAGE_AGENTS="solidcraft"
 
 say() { echo "[skills-git] $*"; }
 die() { echo "[skills-git] ERROR: $*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
-Share the skills in /config/workspace/.claude/skills through a Git repository.
+Share the skills, agents and instructions in /config/workspace/.agents through a
+Git repository. NAME is a skill, agents/NAME an agent, instructions/NAME an
+instruction.
 
-  skills-git connect URL          connect the folder to a repository, get its skills
-  skills-git status               which skills are shared, changed, or only here
-  skills-git push [-m TEXT] NAME...  share these skills (or their changes)
-  skills-git push [-m TEXT]       upload the changes of all skills shared already
+  skills-git connect URL          connect the folder to a repository, get what is in it
+  skills-git status               what is shared, changed, or only here
+  skills-git push [-m TEXT] NAME...  share these (or their changes)
+  skills-git push [-m TEXT]       upload the changes of everything shared already
   skills-git pull                 get the changes of the others
   skills-git branch               list the branches
   skills-git branch NAME          change to a branch; a new one starts from here
   skills-git merge NAME           take a branch's changes into the current one
+  skills-git migrate              move the skills of an older repository into skills/
   skills-git key                  show the SSH key to register at the Git host
-  skills-git disconnect           end the connection; the skills stay
+  skills-git disconnect           end the connection; the files stay
 EOF
 }
 
-# The skills belong to abc; root (podman exec) must not leave files behind.
+# The files belong to abc; root (podman exec) must not leave files behind.
 if [ "$(id -u)" = 0 ]; then
   exec env HOME=/config s6-setuidgid abc "$0" "$@"
 fi
@@ -41,16 +51,75 @@ SSH_CMD="ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=acce
 [ -f "${SSH_KEY}" ] && SSH_CMD="${SSH_CMD} -i ${SSH_KEY}"
 export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-${SSH_CMD}}"
 
-g() { git -C "${SKILLS_DIR}" "$@"; }
-net() { timeout 60 git -C "${SKILLS_DIR}" "$@"; }
+# WORK is the repository's work tree, OLD=1 one with the skills at its top level
+WORK="${AGENTS_DIR}"; OLD=""
+if [ ! -e "${AGENTS_DIR}/.git" ] && [ -d "${SKILLS_DIR}/.git" ]; then WORK="${SKILLS_DIR}"; OLD=1; fi
+
+g() { git -C "${WORK}" "$@"; }
+net() { timeout 60 git -C "${WORK}" "$@"; }
 # A URL without the user:token part, for messages.
 clean() { printf '%s' "$1" | sed -E 's#(://)[^/@]*@#\1#'; }
-connected() { [ -d "${SKILLS_DIR}/.git" ] && g remote get-url origin >/dev/null 2>&1; }
+connected() { [ -d "${WORK}/.git" ] && g remote get-url origin >/dev/null 2>&1; }
 need_connection() { connected || die "not connected to a repository yet: skills-git connect URL"; }
 branch() { g symbolic-ref --short HEAD; }
 has_commit() { g rev-parse -q --verify HEAD >/dev/null; }
-is_image_skill() { case " ${IMAGE_SKILLS} " in *" $1 "*) return 0 ;; esac; return 1; }
-shared() { g ls-files -z | tr '\0' '\n' | grep / | cut -d/ -f1 | sort -u; }
+comes_with_image() {
+  case "$1" in
+    agents/*) case " ${IMAGE_AGENTS} " in *" ${1#agents/} "*) return 0 ;; esac ;;
+    instructions/*) ;;
+    *) case " ${IMAGE_SKILLS} " in *" $1 "*) return 0 ;; esac ;;
+  esac
+  return 1
+}
+# Where a skill NAME, agents/NAME or instructions/NAME lies in the work tree
+path_of() {
+  case "$1" in
+    agents/*|instructions/*) echo "$1.md" ;;
+    *) [ -n "${OLD}" ] && echo "$1" || echo "skills/$1" ;;
+  esac
+}
+# The names of what the repository holds
+shared() {
+  if [ -n "${OLD}" ]; then g ls-files -z | tr '\0' '\n' | grep / | cut -d/ -f1 | sort -u; return; fi
+  g ls-files -z | tr '\0' '\n' |
+    sed -nE 's#^skills/([^/]+)/.*#\1#p; s#^((agents|instructions)/[^/]+)\.md$#\1#p' | sort -u
+}
+# Does this commit have the skills at its top level?
+is_old() {
+  local top; top="$(g ls-tree -d --name-only "$1")"
+  printf '%s\n' "${top}" | grep -qxE 'skills|agents|instructions' && return 1
+  for top in ${top}; do g cat-file -e "$1:${top}/SKILL.md" 2>/dev/null && return 0; done
+  return 1
+}
+ignore_ours() {
+  local s x="${WORK}/.git/info/exclude" at="/skills"; [ -n "${OLD}" ] && at=""
+  mkdir -p "${WORK}/.git/info"
+  { for s in ${IMAGE_SKILLS}; do echo "${at}/${s}/"; done
+    [ -n "${OLD}" ] || for s in ${IMAGE_AGENTS}; do echo "/agents/${s}.md"; done
+    printf '%s\n' '__pycache__/' '*.pyc' '.env' '.env.*' '*.pem' '*.key'; } > "${x}"
+}
+# The files each AI reads are made from the ones in .agents
+sync_ais() { ! command -v ai-sync >/dev/null || ai-sync; }
+
+# Turn the index of an old repository into the new form: skills go into skills/,
+# anything else at the top level stays there. On disk only .git and those other
+# files move, the skills are in .agents/skills already.
+to_new_form() {
+  local list f
+  [ -e "${AGENTS_DIR}/.git" ] && die "${AGENTS_DIR} is a Git repository of its own already"
+  list="$(mktemp)"
+  g ls-files -s | awk -F'\t' '{ print ($2 ~ /\//) ? $1 "\tskills/" $2 : $0 }' > "${list}"
+  while read -r f; do
+    [ -n "${f}" ] || continue
+    [ -e "${AGENTS_DIR}/${f}" ] && { rm -f "${list}"; die "${AGENTS_DIR}/${f} is in the way; nothing was changed"; }
+  done < <(g ls-files | grep -v /)
+  while read -r f; do [ -n "${f}" ] && mv "${SKILLS_DIR}/${f}" "${AGENTS_DIR}/${f}"; done < <(g ls-files | grep -v /)
+  mv "${SKILLS_DIR}/.git" "${AGENTS_DIR}/.git" || { rm -f "${list}"; return 1; }
+  WORK="${AGENTS_DIR}"; OLD=""
+  g read-tree --empty && g update-index --index-info < "${list}"; rm -f "${list}"
+  g update-index -q --refresh >/dev/null
+  ignore_ours
+}
 
 access_help() {
   say "No access to the repository, or it does not exist. For a private one:"
@@ -61,11 +130,27 @@ access_help() {
 # Take over what the others have pushed. Git refuses by itself if that would
 # overwrite uncommitted changes or a local skill of the same name.
 integrate() {
-  local b; b="$(branch)"
+  local b base; b="$(branch)"
   g rev-parse -q --verify "origin/${b}" >/dev/null || return 0
+  if [ -n "${OLD}" ] && ! is_old "origin/${b}"; then
+    # Somebody has migrated the repository: follow, then merge as usual
+    need_clean
+    to_new_form || return 1
+    if g merge-base --is-ancestor HEAD "origin/${b}"; then
+      base="$(g write-tree)"
+      if g read-tree -m -u "${base}" "origin/${b}"; then
+        g reset -q --soft "origin/${b}"
+        say "the repository now keeps its skills in skills/; this folder follows"
+        return 0
+      fi
+    fi
+    g commit -q -m "Move the skills into skills/" || return 1
+  elif [ -z "${OLD}" ] && has_commit && is_old "origin/${b}"; then
+    say "The repository still has its skills at the top level. Upload the new form: skills-git push"
+  fi
   if ! g merge -q --no-edit "origin/${b}"; then
     g merge --abort 2>/dev/null
-    say "Local and shared skills differ in the places listed above. Nothing was changed."
+    say "Local and shared files differ in the places listed above. Nothing was changed."
     return 1
   fi
 }
@@ -80,7 +165,7 @@ cmd_connect() {
       die "already connected to $(clean "${old}"). Run 'skills-git disconnect' first."
     cmd_pull; return
   fi
-  [ -e "${SKILLS_DIR}/.git" ] && die "${SKILLS_DIR} is a Git repository of its own already"
+  [ -e "${WORK}/.git" ] && die "${WORK} is a Git repository of its own already"
   mkdir -p "${SKILLS_DIR}"
   # Ask the repository before anything is set up
   local head
@@ -88,9 +173,12 @@ cmd_connect() {
   b="$(printf '%s\n' "${head}" | sed -n 's#^ref: refs/heads/\(.*\)\tHEAD$#\1#p')"
   b="${b:-main}"
   g init -q -b "${b}" && g remote add origin "${url}" || return 1
-  { for s in ${IMAGE_SKILLS}; do echo "/${s}/"; done
-    printf '%s\n' '__pycache__/' '*.pyc' '.env' '.env.*' '*.pem' '*.key'; } >> "${SKILLS_DIR}/.git/info/exclude"
-  if ! net fetch -q --prune origin; then rm -rf "${SKILLS_DIR}/.git"; access_help; return 1; fi
+  if ! net fetch -q --prune origin; then rm -rf "${WORK}/.git"; access_help; return 1; fi
+  if g rev-parse -q --verify "origin/${b}" >/dev/null && is_old "origin/${b}"; then
+    mv "${WORK}/.git" "${SKILLS_DIR}/.git" || return 1
+    WORK="${SKILLS_DIR}"; OLD=1
+  fi
+  ignore_ours
   if g rev-parse -q --verify "origin/${b}" >/dev/null; then
     # Take the history, then write only the files that do not exist here. A
     # local file that differs stays and shows up as a change.
@@ -98,6 +186,7 @@ cmd_connect() {
     g branch -q --set-upstream-to="origin/${b}"
   fi
   say "connected to $(clean "${url}")"
+  sync_ais
   cmd_status
 }
 
@@ -105,20 +194,29 @@ cmd_pull() {
   need_connection
   net fetch -q --prune origin || { access_help; return 1; }
   integrate || return 1
+  sync_ais
   if g rev-parse -q --verify "refs/remotes/origin/$(branch)" >/dev/null; then
-    say "skills are up to date with branch $(branch) of the repository"
+    say "everything is up to date with branch $(branch) of the repository"
   else
     say "branch $(branch) is not in the repository (not uploaded yet, or deleted there)"
   fi
 }
 
-# Changing or merging branches rewrites shared skills in the folder, so
+# Changing or merging branches rewrites shared files in the folder, so
 # everything has to be committed first.
 need_clean() {
   local changed; changed="$(g status --porcelain --untracked-files=no)"
   [ -z "${changed}" ] && return 0
   echo "${changed}"
   die "these changes are not uploaded yet. Share them first (skills-git push), or undo them."
+}
+
+# The two forms of a repository do not mix in one folder.
+need_same_form() {
+  local old=""; is_old "$1" && old=1
+  [ "${old}" = "${OLD}" ] && return 0
+  [ -n "${old}" ] && die "that branch still has its skills at the top level. Merge a migrated branch into it at the Git host first."
+  die "that branch keeps its skills in skills/ already. Run 'skills-git migrate' here first."
 }
 
 cmd_branch() {
@@ -137,18 +235,21 @@ cmd_branch() {
   fi
   case "${name}" in -*|HEAD|origin/*) die "not a branch name: ${name}" ;; esac
   git check-ref-format "refs/heads/${name}" || die "not a branch name: ${name}"
-  has_commit || die "share a skill first, then create branches"
+  has_commit || die "share something first, then create branches"
   [ "${name}" = "${b}" ] && { say "already on branch ${name}"; return 0; }
   net fetch -q --prune origin || { access_help; return 1; }
   if g rev-parse -q --verify "refs/heads/${name}" >/dev/null; then
-    need_clean
+    need_clean; need_same_form "${name}"
     g checkout -q --no-overwrite-ignore "${name}" -- || return 1
     say "changed to branch ${name}"
-    integrate
+    integrate; local done=$?
+    sync_ais
+    return "${done}"
   elif g rev-parse -q --verify "refs/remotes/origin/${name}" >/dev/null; then
-    need_clean
+    need_clean; need_same_form "origin/${name}"
     g checkout -q --no-overwrite-ignore -b "${name}" --track "origin/${name}" || return 1
     say "changed to branch ${name}"
+    sync_ais
   else
     # Nothing in the folder changes; edits not uploaded yet come along
     g checkout -q --no-track -b "${name}" || return 1
@@ -168,6 +269,7 @@ cmd_merge() {
   for r in "refs/heads/${name}" "refs/remotes/origin/${name}"; do
     g rev-parse -q --verify "${r}" >/dev/null || continue
     ref="${r}"
+    need_same_form "${r}"
     if ! g merge -q -m "Merge branch ${name} into ${b}" "${r}"; then
       g merge --abort 2>/dev/null
       say "The branches differ in the places listed above. ${name} was not merged completely."
@@ -175,12 +277,28 @@ cmd_merge() {
     fi
   done
   [ -n "${ref}" ] || die "no branch ${name}; 'skills-git branch' lists them"
+  sync_ais
   say "merged ${name} into ${b}; upload it with 'skills-git push'"
+}
+
+cmd_migrate() {
+  need_connection
+  [ -n "${OLD}" ] || { say "nothing to do: the skills are in skills/ already"; return 0; }
+  has_commit || die "nothing is shared yet"
+  need_clean
+  net fetch -q --prune origin || { access_help; return 1; }
+  integrate || return 1
+  if [ -n "${OLD}" ]; then
+    to_new_form || return 1
+    g commit -q -m "Move the skills into skills/, next to agents/ and instructions/" || return 1
+  fi
+  say "the skills are in skills/ now, on branch $(branch); upload it with 'skills-git push'"
+  say "The others get it with their next 'skills-git pull'. Other branches keep the old form until this one is merged into them."
 }
 
 cmd_push() {
   need_connection
-  local msg="" s; local -a names=()
+  local msg="" s i; local -a names=() paths=()
   while [ $# -gt 0 ]; do
     case "$1" in
       -m) [ $# -ge 2 ] || die "-m needs a text"; msg="$2"; shift 2 ;;
@@ -190,26 +308,39 @@ cmd_push() {
   done
   if [ ${#names[@]} -eq 0 ]; then
     mapfile -t names < <(shared)
-    [ ${#names[@]} -gt 0 ] || die "no skill is shared yet. Name the ones to share: skills-git push NAME..."
+    [ ${#names[@]} -gt 0 ] || die "nothing is shared yet. Name what to share: skills-git push NAME..."
   else
-    for s in "${names[@]}"; do
-      case "${s}" in ""|.*|*/*) die "not a skill name: ${s}" ;; esac
-      is_image_skill "${s}" && die "${s} comes with the image and is not shared"
-      [ -f "${SKILLS_DIR}/${s}/SKILL.md" ] || die "no skill ${s} (${s}/SKILL.md is missing)"
+    for i in "${!names[@]}"; do
+      s="${names[i]#skills/}"
+      case "${s}" in agents/*|instructions/*) s="${s%.md}" ;; esac
+      names[i]="${s}"
+      case "${s#agents/}" in ""|.*) die "not a name: ${s}" ;; esac
+      case "${s#instructions/}" in ""|.*) die "not a name: ${s}" ;; esac
+      comes_with_image "${s}" && die "${s} comes with the image and is not shared"
+      case "${s}" in
+        agents/*/*|instructions/*/*) die "not a name: ${s}" ;;
+        agents/*|instructions/*)
+          [ -z "${OLD}" ] || die "this repository holds skills only. Run 'skills-git migrate' first."
+          [ -f "${AGENTS_DIR}/${s}.md" ] || [ -n "$(g ls-files -- "${s}.md")" ] || die "${AGENTS_DIR}/${s}.md is missing" ;;
+        */*) die "not a skill name: ${s}" ;;
+        *) [ -f "${SKILLS_DIR}/${s}/SKILL.md" ] || die "no skill ${s} (${s}/SKILL.md is missing)" ;;
+      esac
     done
   fi
+  for s in "${names[@]}"; do paths+=("$(path_of "${s}")"); done
   net fetch -q --prune origin || { access_help; return 1; }
-  g add -A -- "${names[@]}" || return 1
-  if ! g diff --cached --quiet -- "${names[@]}"; then
+  g add -A -- "${paths[@]}" || return 1
+  if ! g diff --cached --quiet -- "${paths[@]}"; then
     say "sharing:"
-    g diff --cached --name-status -- "${names[@]}"
-    g commit -q -m "${msg:-Update skills: ${names[*]}}" -- "${names[@]}" || return 1
+    g diff --cached --name-status -- "${paths[@]}"
+    g commit -q -m "${msg:-Update ${names[*]}}" -- "${paths[@]}" || return 1
   fi
   has_commit || die "nothing to share"
   if ! integrate; then
-    say "The commit is kept here but not uploaded. Merge by hand in ${SKILLS_DIR}, then push again."
+    say "The commit is kept here but not uploaded. Merge by hand in ${WORK}, then push again."
     return 1
   fi
+  sync_ais
   net push -q -u origin "$(branch)" || { say "Upload failed; the commit is kept here."; access_help; return 1; }
   say "uploaded to $(clean "$(g remote get-url origin)"), branch $(branch)"
 }
@@ -218,14 +349,18 @@ cmd_status() {
   need_connection
   local s d tracked b; b="$(branch)"; tracked="$(shared)"
   say "repository: $(clean "$(g remote get-url origin)") (${b})"
-  for d in "${SKILLS_DIR}"/*/; do
-    [ -f "${d}SKILL.md" ] || continue
-    s="$(basename "${d}")"
-    if is_image_skill "${s}"; then echo "  ${s}: comes with the image"
+  for d in "${SKILLS_DIR}"/*/SKILL.md "${AGENTS_DIR}"/agents/*.md "${AGENTS_DIR}"/instructions/*.md; do
+    [ -f "${d}" ] || continue
+    case "${d}" in
+      */SKILL.md) s="$(basename "$(dirname "${d}")")" ;;
+      *) s="${d#"${AGENTS_DIR}"/}"; s="${s%.md}" ;;
+    esac
+    if comes_with_image "${s}"; then echo "  ${s}: comes with the image"
     elif ! printf '%s\n' "${tracked}" | grep -qxF -- "${s}"; then echo "  ${s}: only here"
-    elif [ -n "$(g status --porcelain -- "${s}")" ]; then echo "  ${s}: shared, with changes that are not uploaded"
+    elif [ -n "$(g status --porcelain -- "$(path_of "${s}")")" ]; then echo "  ${s}: shared, with changes that are not uploaded"
     else echo "  ${s}: shared"; fi
   done
+  [ -z "${OLD}" ] || echo "  (holds skills only; 'skills-git migrate' makes room for agents and instructions)"
   if g rev-parse -q --verify "origin/${b}" >/dev/null && has_commit; then
     echo "  commits to upload: $(g rev-list --count "origin/${b}..HEAD"), to get: $(g rev-list --count "HEAD..origin/${b}") (as of the last pull)"
   elif has_commit; then
@@ -245,9 +380,9 @@ cmd_key() {
 cmd_disconnect() {
   need_connection
   # The history may hold commits that were never uploaded: moved, not deleted
-  local to; to="$(dirname "${SKILLS_DIR}")/skills-git-old-$(date +%Y%m%d-%H%M%S)"
-  mv "${SKILLS_DIR}/.git" "${to}" || return 1
-  say "disconnected; the skills stay. The Git history is in ${to}"
+  local to; to="$(dirname "${AGENTS_DIR}")/.skills-git-old-$(date +%Y%m%d-%H%M%S)"
+  mv "${WORK}/.git" "${to}" || return 1
+  say "disconnected; the files stay. The Git history is in ${to}"
 }
 
 CMD="${1:-help}"; [ $# -gt 0 ] && shift
@@ -258,6 +393,7 @@ case "${CMD}" in
   pull) cmd_pull ;;
   branch) cmd_branch "$@" ;;
   merge) cmd_merge "$@" ;;
+  migrate) cmd_migrate ;;
   key) cmd_key ;;
   disconnect) cmd_disconnect ;;
   help|-h|--help) usage ;;
