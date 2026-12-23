@@ -15,7 +15,9 @@
       comment: 'Comment', commentHint: 'What should Claude change or keep?',
       accept: 'Accept', rework: 'Rework', send: 'Send to Claude', sendFeedback: 'Send feedback',
       waiting: (n) => `${n} feedback waiting: Claude gets it with your next message.`,
-      earlier: 'Reviewed earlier',
+      earlier: 'Reviewed earlier', project: 'Project', reviewWanted: 'review wanted',
+      open: (n) => `${n} open`,
+      more: 'Claude asks for a review here too.', show: 'Show it',
     },
     de: {
       desktop: 'SolidCraft öffnen', capture: 'Ansicht aufnehmen',
@@ -27,13 +29,19 @@
       comment: 'Kommentar', commentHint: 'Was soll Claude ändern oder beibehalten?',
       accept: 'Annehmen', rework: 'Nachbessern', send: 'An Claude senden', sendFeedback: 'Rückmeldung senden',
       waiting: (n) => `${n} Rückmeldung wartet: Claude bekommt sie mit deiner nächsten Nachricht.`,
-      earlier: 'Früher bewertet',
+      earlier: 'Früher bewertet', project: 'Projekt', reviewWanted: 'Bewertung erwartet',
+      open: (n) => `${n} offen`,
+      more: 'Claude bittet hier außerdem um eine Bewertung.', show: 'Anzeigen',
     },
   };
 
-  let state = { steps: [], request: null, images: [], waiting: 0, lang: 'en' };
-  // The form lives here, so a refresh of the list does not lose what was typed.
-  let form = { ratings: {}, comment: '', verdict: 'rework', expanded: {} };
+  let state = { key: '', project: '', projects: [], steps: [], request: null, more: 0, images: [], waiting: 0, lang: 'en' };
+  // The forms live here, one for each review and project, so neither a refresh
+  // of the list nor a look at another project loses what was typed.
+  const forms = new Map();
+  const emptyForm = () => ({ ratings: {}, comment: '', verdict: 'rework', expanded: {} });
+  let form = emptyForm();
+  let shown = null;         // the key on the screen
   let t = TEXT.en;
 
   function el(tag, attrs, ...children) {
@@ -58,11 +66,26 @@
     return new Date(seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
+  // Tell the extension whether this form holds anything, so that it does not
+  // move the user to another review in the middle of it.
+  function changed() {
+    vscode.postMessage({ type: 'used', key: shown, used: Boolean(form.comment.trim() || Object.keys(form.ratings).length) });
+  }
+
+  function projectNode() {
+    if (state.projects.length < 2) return state.project ? el('div', { class: 'project' }, state.project) : null;
+    return el('label', { class: 'project' }, t.project,
+      el('select', { id: 'project', onchange: (event) => vscode.postMessage({ type: 'project', name: event.target.value }) },
+        state.projects.map((entry) => el('option', { value: entry.name, selected: entry.name === state.project },
+          entry.label + (entry.requests ? ` ● ${t.reviewWanted}` : entry.open ? ` (${t.open(entry.open)})` : '')))));
+  }
+
   function stepNode(step) {
     const rating = form.ratings[step.id] || {};
     const rate = (value) => {
       form.ratings[step.id] = rating.rating === value ? {} : { rating: value, comment: rating.comment || '' };
       if (!form.ratings[step.id].rating) delete form.ratings[step.id];
+      changed();
       render();
     };
     const facts = Object.entries(step.facts || {}).map(([key, value]) => `${key}: ${value}`).join(' · ');
@@ -85,6 +108,11 @@
 
   function render() {
     t = TEXT[(state.lang || 'en').slice(0, 2)] || TEXT.en;
+    if (!forms.has(state.key)) forms.set(state.key, emptyForm());
+    form = forms.get(state.key);
+    shown = state.key;
+    const { key, project } = state;
+    const upTo = state.steps.length ? state.steps[state.steps.length - 1].time : 0;
     const focused = document.activeElement && document.activeElement.id;
     const open = state.steps.filter((step) => step.open).reverse();
     const old = state.steps.filter((step) => !step.open).reverse();
@@ -94,8 +122,12 @@
       el('div', { class: 'bar' },
         el('button', { onclick: () => vscode.postMessage({ type: 'desktop' }) }, t.desktop),
         el('button', { onclick: () => vscode.postMessage({ type: 'capture' }) }, t.capture)),
+      projectNode(),
       state.waiting > 0 && el('div', { class: 'waiting' }, t.waiting(state.waiting)),
       state.request && el('div', { class: 'request' }, el('b', {}, t.asks), state.request.summary),
+
+      state.more > 0 && !state.request && el('div', { class: 'waiting' }, t.more, ' ',
+        el('button', { onclick: () => vscode.postMessage({ type: 'openRequest', project }) }, t.show)),
 
       el('h3', {}, t.pictures),
       state.images.length
@@ -103,22 +135,22 @@
           el('div', { class: 'images' }, state.images.map((image) =>
             el('div', { class: `image${image.marked ? ' marked' : ''}` },
               el('img', { src: image.uri, alt: image.title, title: t.mark,
-                onclick: () => vscode.postMessage({ type: 'annotate', index: image.index }) }),
+                onclick: () => vscode.postMessage({ type: 'annotate', key, index: image.index }) }),
               el('div', { class: 'caption' },
                 el('span', { title: image.title }, image.marks ? `${image.title} (${image.marks} ${t.marks})` : image.title),
                 el('button', { class: 'icon', title: t.remove,
-                  onclick: () => vscode.postMessage({ type: 'remove', index: image.index }) }, '✕')))))]
+                  onclick: () => vscode.postMessage({ type: 'remove', key, index: image.index }) }, '✕')))))]
         : el('div', { class: 'note' }, t.noPictures),
 
       el('h3', {}, t.comment),
       el('textarea', { id: 'comment', placeholder: t.commentHint,
-        oninput: (event) => { form.comment = event.target.value; } }, form.comment),
+        oninput: (event) => { form.comment = event.target.value; changed(); } }, form.comment),
       state.request && el('div', { class: 'verdict' }, ['accept', 'rework'].map((value) =>
         el('label', {},
           el('input', { type: 'radio', name: 'verdict', checked: form.verdict === value,
             onchange: () => { form.verdict = value; } }), ' ', t[value]))),
       el('div', { class: 'bar' },
-        el('button', { class: 'primary', onclick: () => vscode.postMessage({ type: 'send', ...form }) },
+        el('button', { class: 'primary', onclick: () => vscode.postMessage({ type: 'send', key, project, upTo, ...form }) },
           state.request ? t.send : t.sendFeedback)),
 
       el('h3', {}, t.steps),
@@ -140,9 +172,9 @@
       const active = document.activeElement;
       const typing = active && (active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && active.type === 'text'));
       state = message;
-      if (!typing) render();
+      if (!typing || state.key !== shown) render();
     } else if (message.type === 'reset') {
-      form = { ratings: {}, comment: '', verdict: 'rework', expanded: {} };
+      forms.delete(message.key);
       render();
     }
   });

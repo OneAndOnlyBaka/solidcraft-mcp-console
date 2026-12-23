@@ -16,6 +16,9 @@ h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; opacity:
 .request { border-left: 3px solid var(--vscode-notificationsInfoIcon-foreground, #3794ff); background: var(--vscode-textBlockQuote-background);
   padding: 8px 10px; margin: 8px 0; white-space: pre-wrap; }
 .request b { display: block; margin-bottom: 4px; }
+.project { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-weight: 600; overflow-wrap: anywhere; }
+.project select { flex: 1; min-width: 0; font: inherit; color: var(--vscode-dropdown-foreground); background: var(--vscode-dropdown-background);
+  border: 1px solid var(--vscode-dropdown-border, transparent); border-radius: 2px; padding: 3px 4px; }
 .note { opacity: .7; margin: 6px 0; }
 .waiting { color: var(--vscode-editorWarning-foreground); margin: 6px 0; }
 .images { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }

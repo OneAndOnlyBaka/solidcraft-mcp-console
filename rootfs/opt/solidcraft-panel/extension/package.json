@@ -2,7 +2,7 @@
   "name": "solidcraft-panel",
   "displayName": "SolidCraft Panel",
   "description": "SolidCraft in the web console: the desktop as a tab, the agent's steps as they happen, and review with marks on pictures of the design.",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "publisher": "solidcraft-mcp-console",
   "license": "MIT",
   "engines": { "vscode": "^1.90.0" },

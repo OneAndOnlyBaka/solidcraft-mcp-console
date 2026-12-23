@@ -44,11 +44,33 @@ You do not have to wait for Claude to ask.
 The panel shows "feedback waiting" until Claude has it. It is handed over with your next message
 to Claude, so write one, even a short "see my feedback".
 
+## Several projects at once
+
+Claude sessions can work on different projects side by side. The panel keeps them apart: as soon
+as there is more than one, a **Project** list appears at the top. Steps, pictures, comment and
+"reviewed earlier" are those of the project chosen there.
+
+- A project that waits for your review is marked "review wanted" in the list, and the number on
+  the cube counts the open reviews. Several can be open at the same time; answer them in any order.
+- The panel follows the work by itself, but never moves you away from a review or from feedback
+  you are writing. If Claude asks for a review in the same project meanwhile, *Show it* opens it;
+  what you wrote is kept and comes back afterwards.
+- *Capture view* files the picture under the project of the design it shows and switches there.
+- *Clear Step List* clears the project shown.
+
+A project is the nearest folder with a Git repository of its own, at any depth
+(`customers/acme/bracket`). Without a repository it is the nearest folder with a `CLAUDE.md`, and
+without that the first folder in the workspace. A design that is not saved yet belongs to no
+project: its steps join the project the same session saves or opens next.
+
+There is only one SolidCraft app, and one design in it is the active one. See "For Claude" for how
+sessions keep out of each other's designs.
+
 ## Where reviews are kept
 
-Each review is saved as a Markdown file with its pictures in the `reviews/` folder of the project
-it belongs to (the folder most of the files of these steps lie in), or in `reviews/` of the
-workspace if there is none. They are ordinary project files: commit them with the design.
+Each review is saved as a Markdown file with its pictures in the `reviews/` folder of its project,
+whichever folder the web console has open, or in `reviews/` of the workspace if it belongs to no
+project. They are ordinary project files: commit them with the design.
 
 ## For Claude
 
@@ -56,6 +78,8 @@ workspace if there is none. They are ordinary project files: commit them with th
   as finished. Not after every command.
 - Take the pictures first with SolidCraft's `screenshot` tool and its `path`, into the project's
   preview folder: the views that show what changed, each with a `title` naming the view. Up to 6.
+- Give `project`, the folder of the project, with `request_review` and `pending_feedback`. It can be
+  left out only if you were started in the project's repository.
 - Write `summary` in the user's language: what was done, what to look at, what is still open.
 - The reply holds `verdict` (`accept` or `rework`), `steps_rejected`, `comment`, the `pictures`
   with their `marks` and, after the text, the marked pictures themselves. A mark's `x` and `y`
@@ -66,13 +90,25 @@ workspace if there is none. They are ordinary project files: commit them with th
 - A reply with `status: "pending"` means the user has not answered within the waiting time. Say
   that the work waits for their review in the SolidCraft panel, and stop.
 - `pending_feedback` returns feedback the user gave on their own, and reviews that came late.
-  You are told when something is waiting. Each item is returned once.
+  You are told when something is waiting, and for which project. Each item is returned once, so
+  fetch only that of the project you are working on: `other_projects` counts the rest, which may
+  belong to another session.
+- Another session may be using the same SolidCraft app for another project, and may change which
+  design is active at any time. Therefore:
+  - Open your design in a tab of its own (`doc.open` or `file.new` with `new_tab: true`) and save it
+    into the project folder before you build on it.
+  - Run commands with `call_command` or `batch`, and pass `document` with the path of your design
+    every time. Do the same with `inspect_design`, `measure`, `body_topology` and `screenshot`.
+  - Do not use `execute` to change a design. It takes no `document` and acts on whichever design
+    is active.
+  - Do not close or save designs of other projects.
 
 ## Errors
 
 | Message | What to do |
 |---|---|
 | `image is outside the allowed folders` | Save the picture inside the workspace |
+| `project is not a folder in ...` | Pass the path of an existing folder in the workspace |
 | `image not found` | Take it first: `screenshot` with `path` |
 | `image must be a PNG or JPEG` | Pass a picture, not a model file |
 | *Could not capture the view* | SolidCraft is not running or has no design open: start it from the desktop's right-click menu and open the design |
@@ -83,5 +119,8 @@ workspace if there is none. They are ordinary project files: commit them with th
 
 - Marks are positions in a picture, not on the model. Claude reads the place from the picture.
 - The review covers the steps since your last review; older steps are listed below as reviewed.
-- One request is open at a time: a new `request_review` replaces one that was not answered.
+- A new `request_review` replaces an unanswered one of the same project that no session waits for
+  any more. Requests of other projects are not touched.
+- The panel can only show which project a step belongs to, not prevent two sessions from working in
+  the same design. Do not let two sessions work on one project at the same time.
 - `REVIEW_TIMEOUT` (seconds, in the server's environment) changes how long Claude waits.

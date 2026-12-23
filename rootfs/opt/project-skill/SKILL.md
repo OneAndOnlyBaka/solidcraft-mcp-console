@@ -28,6 +28,10 @@ first commit on `main`. It stops if the folder exists.
   matter, what the user decided, what is open. Update it with the design and commit both together.
   Add one line with the project's name and purpose to the workspace's `CLAUDE.md`, nothing more.
 
+Several projects can be in work at once, each in a Claude session of its own. They share one
+SolidCraft app, so pass `document` with the path of your design in every `call_command` and `batch`
+instead of using `execute` (see `mcp-guides/review.md`, "For Claude").
+
 Subfolders have fixed names. Create one when its first file arrives, not before:
 
 | Folder | Holds |

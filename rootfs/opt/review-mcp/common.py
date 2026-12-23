@@ -2,24 +2,34 @@
 exchanged with the SolidCraft panel (the code-server extension) live.
 
   steps.jsonl      one line per tool call of the CAD servers, written by hook.py
-  request.json     a review Claude asked for, written by server.py
+  requests/<id>.json  the reviews Claude asked for, one file each, written by
+                   server.py
   outbox/<id>.json what the user sent from the panel: the answer to a request
                    (same id) or feedback given without one
   delivered/       outbox files Claude has received
+  sessions/<id>    the project a Claude session worked on last, written by hook.py
+  reviewed.json    up to when the steps of each project are reviewed (panel only)
+
+Steps, requests and outbox items carry their project: its folder relative to
+the workspace, "" for the workspace itself (see project_of; the panel has the
+same rule in extension.js).
 """
 import json
 import os
 import tempfile
+import time
 
 STATE_DIR = os.environ.get("SOLIDCRAFT_PANEL_DIR", "/config/.local/state/solidcraft-panel")
 STEPS = os.path.join(STATE_DIR, "steps.jsonl")
-REQUEST = os.path.join(STATE_DIR, "request.json")
+REQUESTS = os.path.join(STATE_DIR, "requests")
 OUTBOX = os.path.join(STATE_DIR, "outbox")
 DELIVERED = os.path.join(STATE_DIR, "delivered")
+SESSIONS = os.path.join(STATE_DIR, "sessions")
+WORKSPACE = os.path.normpath(os.environ.get("SOLIDCRAFT_WORKSPACE", "/config/workspace"))
 
 
 def ensure_dirs():
-    for folder in (STATE_DIR, OUTBOX, DELIVERED):
+    for folder in (STATE_DIR, REQUESTS, OUTBOX, DELIVERED, SESSIONS):
         os.makedirs(folder, exist_ok=True)
 
 
@@ -39,9 +49,51 @@ def read_json(path):
         return None
 
 
-def outbox_files():
+def json_files(folder):
     try:
-        names = sorted(name for name in os.listdir(OUTBOX) if name.endswith(".json"))
+        names = sorted(name for name in os.listdir(folder) if name.endswith(".json"))
     except OSError:
         return []
-    return [os.path.join(OUTBOX, name) for name in names]
+    return [os.path.join(folder, name) for name in names]
+
+
+def project_of(path):
+    """The project a file or folder belongs to: the nearest folder above it that
+    is a Git repository; without one the nearest with a CLAUDE.md; without that
+    the first folder below the workspace. "" if it is in none of them, None if
+    it lies outside the workspace."""
+    path = os.path.normpath(path)
+    if path != WORKSPACE and not path.startswith(WORKSPACE + os.sep):
+        return None
+    parts = os.path.relpath(path, WORKSPACE).split(os.sep)
+    if not os.path.isdir(path):
+        parts = parts[:-1]          # a file, or one that is still to be written
+    if not parts or parts[0].startswith("."):
+        return ""                   # ".", or a folder such as .claude
+    for marker in (".git", "CLAUDE.md"):
+        for end in range(len(parts), 0, -1):
+            if os.path.exists(os.path.join(WORKSPACE, *parts[:end], marker)):
+                return "/".join(parts[:end])
+    return parts[0]
+
+
+def folder_of(project):
+    return os.path.join(WORKSPACE, project) if project else WORKSPACE
+
+
+def is_waited_for(request):
+    """Does a request_review still wait for the answer to this request?"""
+    return (request is not None and request.get("until", 0) > time.time()
+            and os.path.exists("/proc/%s" % request.get("pid")))
+
+
+def pending_items():
+    """The outbox files nobody waits for, as (path, project)."""
+    found = []
+    for path in json_files(OUTBOX):
+        if is_waited_for(read_json(os.path.join(REQUESTS, os.path.basename(path)))):
+            continue
+        item = read_json(path)
+        if item is not None:
+            found.append((path, item.get("project") or ""))
+    return found

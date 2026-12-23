@@ -89,6 +89,10 @@ The cube in the activity bar opens the SolidCraft panel:
   the notes.
 - **Feedback at any time.** Turn the model to a spot, press *Capture view*, mark it and send it.
   Claude gets it with your next message.
+- **Several projects at once.** Steps, reviews and feedback are kept apart by project (the nearest
+  Git repository, also in subfolders). A list at the top of the panel switches between them, and
+  feedback reaches only sessions working on that project. All sessions share one SolidCraft app;
+  the guide says how Claude addresses its own design in it.
 
 Each review is saved with its pictures in the `reviews/` folder of the project. The guide has the
 details: [rootfs/opt/review-mcp/GUIDE.md](rootfs/opt/review-mcp/GUIDE.md).

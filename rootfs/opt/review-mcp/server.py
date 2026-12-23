@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
 
 SERVER_NAME = "review"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUIDE.md")
 GUIDE_URI = "guide://usage"
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -52,6 +52,32 @@ def checked_image(path):
     return real
 
 
+def project_named(value):
+    """The project of the `project` argument, or None if none was given."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ToolError("project is the path of a folder")
+    # an absolute path stays as it is in join()
+    for base in (os.getcwd(), common.WORKSPACE):
+        folder = os.path.normpath(os.path.join(base, value))
+        project = common.project_of(folder)
+        if project is not None and os.path.isdir(folder):
+            return project
+    raise ToolError(f"project is not a folder in {common.WORKSPACE}: {value}")
+
+
+def project_here():
+    """The project this server's Claude session was started in, "" if none."""
+    return common.project_of(os.getcwd()) or ""
+
+
+def project_of_images(images):
+    found = [common.project_of(image["path"]) for image in images]
+    found = [project for project in found if project]
+    return max(found, key=found.count) if found else ""
+
+
 def timeout_seconds():
     try:
         return max(0.0, float(os.environ.get("REVIEW_TIMEOUT", DEFAULT_TIMEOUT)))
@@ -63,6 +89,7 @@ def reply_of(item):
     """An outbox item as (data for the text part, the marked pictures)."""
     data = {
         "kind": item.get("kind", "feedback"),
+        "project": item.get("project") or "",
         "verdict": item.get("verdict"),
         "comment": item.get("comment", ""),
         "steps_rejected": [step for step in item.get("steps", []) if step.get("rating") == "bad"],
@@ -89,13 +116,33 @@ def reply_of(item):
 
 
 def deliver(path):
-    """Read one outbox file and move it to delivered/, so it is given once."""
-    item = common.read_json(path)
+    """Move one outbox file to delivered/ and read it. The move comes first: if
+    two sessions ask at the same time, only one of them gets the item."""
+    target = os.path.join(common.DELIVERED, os.path.basename(path))
     try:
-        os.replace(path, os.path.join(common.DELIVERED, os.path.basename(path)))
+        os.rename(path, target)
+    except OSError:
+        return None
+    # an answered review is no longer open in the panel
+    remove(os.path.join(common.REQUESTS, os.path.basename(path)))
+    return common.read_json(target)
+
+
+def remove(path):
+    try:
+        os.remove(path)
     except OSError:
         pass
-    return item
+
+
+def replace_older(project):
+    """A new request takes the place of an unanswered one of the same project,
+    unless another session still waits for that one."""
+    for path in common.json_files(common.REQUESTS):
+        old = common.read_json(path)
+        if old is None or (old.get("project") == project and not common.is_waited_for(old)
+                           and not os.path.exists(os.path.join(common.OUTBOX, os.path.basename(path)))):
+            remove(path)
 
 
 def request_review(args):
@@ -114,22 +161,29 @@ def request_review(args):
         shown.append({"path": checked_image(image.get("path")),
                       "title": str(image.get("title") or os.path.basename(image["path"]))})
 
-    common.ensure_dirs()
-    request_id = "%d" % (time.time() * 1000)
-    answer = os.path.join(common.OUTBOX, f"{request_id}.json")
-    common.write_json(common.REQUEST, {
-        "id": request_id, "time": time.time(), "summary": summary.strip(),
-        "project": args.get("project") or "", "images": shown,
-    })
+    project = project_named(args.get("project"))
+    if project is None:
+        project = project_here() or project_of_images(shown)
 
+    common.ensure_dirs()
+    replace_older(project)
+    # with the process id: two sessions may ask in the same millisecond
+    request_id = "%d-%d" % (time.time() * 1000, os.getpid())
+    path = os.path.join(common.REQUESTS, f"{request_id}.json")
+    answer = os.path.join(common.OUTBOX, f"{request_id}.json")
     deadline = time.time() + timeout_seconds()
-    while time.time() < deadline:
+    request = {"id": request_id, "time": time.time(), "summary": summary.strip(), "project": project,
+               "images": shown, "pid": os.getpid(), "until": deadline}
+    common.write_json(path, request)
+
+    while True:
+        late = time.time() >= deadline
+        if late and os.path.exists(path):
+            # nobody waits from here on: an answer now goes to pending_feedback.
+            # Written before the last look, so that no answer falls in between.
+            common.write_json(path, dict(request, until=0))
         if os.path.exists(answer):
             item = deliver(answer)
-            try:
-                os.remove(common.REQUEST)
-            except OSError:
-                pass
             if item is None:
                 raise ToolError("the review could not be read; ask the user to send it again")
             data, pictures = reply_of(item)
@@ -137,11 +191,13 @@ def request_review(args):
                             "Rework what the user rejected or marked, then call request_review again with "
                             "new pictures of the changed places.")
             return data, pictures
+        if late:
+            break
         time.sleep(0.5)
 
     # The request stays in the panel: the user can still answer it. Their
     # answer then waits in the outbox and comes with pending_feedback.
-    return {"status": "pending",
+    return {"status": "pending", "project": project,
             "note": "The user has not answered yet. The request stays open in the SolidCraft panel. Tell the "
                     "user that the work waits for their review there, and stop. When they have sent it, "
                     "pending_feedback returns it; you are told so with their next message."}, []
@@ -149,28 +205,29 @@ def request_review(args):
 
 def pending_feedback(args):
     common.ensure_dirs()
-    items, pictures = [], []
-    request = common.read_json(common.REQUEST) or {}
-    request_answered = False
-    for path in common.outbox_files():
+    wanted = project_named(args.get("project"))
+    if wanted is None:
+        wanted = project_here()
+    items, pictures, others = [], [], {}
+    for path, project in common.pending_items():
+        if project not in (wanted, ""):
+            others[project] = others.get(project, 0) + 1
+            continue
         item = deliver(path)
         if item is None:
             continue
-        request_answered = request_answered or item.get("id") == request.get("id")
         data, images = reply_of(item)
         items.append(data)
         pictures.extend(images[:max(0, MAX_IMAGES - len(pictures))])
-    if request_answered:
-        # an answered review is no longer open in the panel
-        try:
-            os.remove(common.REQUEST)
-        except OSError:
-            pass
-    if not items:
-        return {"feedback": [], "note": "Nothing is waiting."}, []
-    return {"feedback": items,
-            "note": "Pictures follow in the order listed. A mark's x and y are fractions of the picture's "
-                    "width and height from the top left."}, pictures
+    result = {"feedback": items,
+              "note": "Pictures follow in the order listed. A mark's x and y are fractions of the picture's "
+                      "width and height from the top left." if items else "Nothing is waiting."}
+    if others:
+        result["other_projects"] = [{"project": common.folder_of(project), "waiting": number}
+                                    for project, number in sorted(others.items())]
+        result["other_projects_note"] = ("Not fetched, because another session may be working on it. If this "
+                                         "conversation is about that project, call again with `project`.")
+    return result, pictures
 
 
 TOOLS = [
@@ -198,8 +255,11 @@ TOOLS = [
                                                               "description": "The view, e.g. \"front, lid open\""}},
                                      "required": ["path"]}},
                 "project": {"type": "string",
-                            "description": "Project folder in the workspace; the record of the review is "
-                                           "saved in its reviews/ folder"},
+                            "description": "Folder of the project the work belongs to, absolute or relative "
+                                           "to where you were started. Always give it when several projects "
+                                           "are in the workspace: the panel lists the review and the steps "
+                                           "under it, and the record goes into its reviews/ folder. Default: "
+                                           "the repository you were started in, else that of the pictures"},
             },
             "required": ["summary"],
         },
@@ -210,8 +270,16 @@ TOOLS = [
         "description": "Fetch what the user sent from the SolidCraft panel and you have not received: feedback "
                        "they gave on their own (a view of the model they captured and marked, with a comment), "
                        "or a review that arrived after request_review stopped waiting. Call it when you are "
-                       "told that feedback is waiting. Each item is given once.",
-        "inputSchema": {"type": "object", "properties": {}},
+                       "told that feedback is waiting. Returns the feedback on one project; what waits for others is "
+                       "only counted. Each item is given once.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project": {"type": "string",
+                            "description": "Folder of the project, absolute or relative to where you were "
+                                           "started. Default: the repository you were started in"},
+            },
+        },
         "run": pending_feedback,
     },
 ]
@@ -230,7 +298,11 @@ def handle(message):
                             "a piece of work on a design is done and checked, call request_review with a short "
                             "summary and pictures of what changed, before reporting it as finished. On "
                             "\"rework\", fix what was rejected or marked and ask again. pending_feedback "
-                            "fetches feedback the user gave on their own. When the user asks how to use this "
+                            "fetches feedback the user gave on their own. Name the project folder in both: other "
+                            "sessions may be working on other projects in this workspace. They share one "
+                            "SolidCraft app, so run commands with call_command or batch and `document` set to "
+                            "the path of your design, not with execute, which acts on whichever design is "
+                            "active. When the user asks how to use this "
                             f"server, read the resource {GUIDE_URI}.",
         }
     if method == "ping":
