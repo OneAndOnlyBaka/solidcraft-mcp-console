@@ -309,7 +309,7 @@ function screenshot(file) {
       }
     });
     say({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {},
-      clientInfo: { name: 'solidcraft-panel', version: '0.1.0' } } });
+      clientInfo: { name: 'solidcraft-panel', version: '0.1.1' } } });
   });
 }
 
