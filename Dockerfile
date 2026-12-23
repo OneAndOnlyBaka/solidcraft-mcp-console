@@ -246,7 +246,8 @@ RUN sed -i 's/\r$//' \
     /opt/project-skill/SKILL.md /opt/project-skill/template/* /opt/project-skill/scripts/* \
     /opt/skills-git/* \
     /opt/review-mcp/* /opt/solidcraft-panel/*.py /opt/solidcraft-panel/extension/*.* \
-    /opt/solidcraft-panel/extension/media/* && \
+    /opt/solidcraft-panel/extension/media/*.js /opt/solidcraft-panel/extension/media/*.css \
+    /opt/solidcraft-panel/extension/media/*.svg && \
   chmod +x /custom-cont-init.d/*.sh /custom-services.d/* /opt/skills-git/skills-git && \
   ln -s /opt/skills-git/skills-git /usr/local/bin/skills-git && \
   for name in crealityprint bambustudio; do \
