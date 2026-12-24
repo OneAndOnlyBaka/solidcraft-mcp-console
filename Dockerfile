@@ -277,26 +277,43 @@ RUN sed -i 's/\r$//' \
 #    script installs into code-server (desktop as a tab, steps, review).
 #  - The Claude Code hook that announces waiting feedback goes into the
 #    system-wide managed settings, so no settings file of the user is touched.
-#  - The desktop's web server (nginx of the base image) listens on loopback
-#    only and without its own basic auth: it is reached through code-server's
-#    proxy (/proxy/3000/), behind the console's login. With the loopback
-#    binding a published desktop port cannot reach it either. The base
-#    image's init copies this template on every start.
+#  - The desktop's web server listens on loopback only and without its own
+#    basic auth: it is reached through code-server's proxy (/proxy/3000/),
+#    behind the console's login. With the loopback binding a published
+#    desktop port cannot reach it either. Newer base images let Selkies
+#    serve the desktop itself, so its start script gets fixed flags; older
+#    ones have nginx in front, whose template the base image's init copies
+#    on every start. The build fails if neither is found or a check fails.
 # ---------------------------------------------------------------------------
 RUN \
   python3 /opt/solidcraft-panel/build_vsix.py /opt/solidcraft-panel/extension \
     /opt/solidcraft-panel/solidcraft-panel.vsix && \
   mkdir -p /etc/claude-code && \
   cp /opt/review-mcp/managed-settings.json /etc/claude-code/managed-settings.json && \
-  sed -i \
-    -e '/auth_basic/d' \
-    -e '/listen \[::\]:/d' \
-    -e 's/listen 3000 /listen 127.0.0.1:3000 /' \
-    -e 's/listen 3001 /listen 127.0.0.1:3001 /' \
-    /defaults/default.conf && \
-  grep -q 'listen 127.0.0.1:3000 ' /defaults/default.conf && \
-  grep -q 'listen 127.0.0.1:3001 ' /defaults/default.conf && \
-  ! grep -q -E 'auth_basic|listen \[' /defaults/default.conf
+  SELKIES_RUN=/etc/s6-overlay/s6-rc.d/svc-selkies/run && \
+  if [ -f /defaults/default.conf ]; then \
+    sed -i \
+      -e '/auth_basic/d' \
+      -e '/listen \[::\]:/d' \
+      -e 's/listen 3000 /listen 127.0.0.1:3000 /' \
+      -e 's/listen 3001 /listen 127.0.0.1:3001 /' \
+      /defaults/default.conf && \
+    grep -q 'listen 127.0.0.1:3000 ' /defaults/default.conf && \
+    grep -q 'listen 127.0.0.1:3001 ' /defaults/default.conf && \
+    ! grep -q -E 'auth_basic|listen \[' /defaults/default.conf; \
+  elif grep -q 'selkies session' "${SELKIES_RUN}"; then \
+    sed -i \
+      -e 's/^\( *\)LISTEN=.*/\1LISTEN="--addr=127.0.0.1"/' \
+      -e 's/^\( *\)AUTH=.*/\1AUTH="--enable-basic-auth=false"/' \
+      "${SELKIES_RUN}" && \
+    grep -q 'LISTEN="--addr=127.0.0.1"' "${SELKIES_RUN}" && \
+    grep -q 'AUTH="--enable-basic-auth=false"' "${SELKIES_RUN}" && \
+    grep -q '^ *\${LISTEN} *\\$' "${SELKIES_RUN}" && \
+    grep -q '^ *\${AUTH} *\\$' "${SELKIES_RUN}" && \
+    ! grep -q -E -e '--public|0\.0\.0\.0|basic-auth=true' "${SELKIES_RUN}"; \
+  else \
+    echo "the base image's desktop web server was not found" >&2; exit 1; \
+  fi
 
 ENV CODE_SERVER_PORT=8080
 
