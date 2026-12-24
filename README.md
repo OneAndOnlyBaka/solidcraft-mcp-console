@@ -10,6 +10,14 @@ what is wrong on a picture of the part, and send it back. Optionally
 the Creality Print and Bambu Studio slicers are built in too, so the AI can check that the part
 prints on your printer, and a stress check that tells whether it holds a load.
 
+[![Watch the demo video on YouTube (2:13)](doc/images/demo-video.jpg)](https://youtu.be/lsrgKrCl4-U)
+
+**[Watch the demo on YouTube](https://youtu.be/lsrgKrCl4-U)** (2:13): a part is built, sliced,
+reviewed and accepted, followed by eleven designs that show what else is possible.
+
+<sub>The commands in the video come from a script and run through the same MCP servers the AI uses.
+Waiting times are shortened.</sub>
+
 ## Don't describe the mistake. Circle it.
 
 *"The slot on the right, no, the other one, a bit wider"* is a tedious way to correct a 3D part.
