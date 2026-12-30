@@ -18,6 +18,9 @@
       earlier: 'Reviewed earlier', project: 'Project', reviewWanted: 'review wanted',
       open: (n) => `${n} open`,
       more: 'The AI asks for a review here too.', show: 'Show it',
+      follow: 'Follow the work', followHint: 'Go to the project the AI is working on, here and in the SolidCraft window',
+      motions: 'Motions', motionsHint: 'Play a motion, stop at a frame and mark it.', play: 'Play', frames: 'frames',
+      whyMotion: 'What is wrong with this motion?', clear: 'no collision', collisions: (n) => `${n} collision${n === 1 ? '' : 's'}`,
     },
     de: {
       desktop: 'SolidCraft öffnen', capture: 'Ansicht aufnehmen',
@@ -32,14 +35,17 @@
       earlier: 'Früher bewertet', project: 'Projekt', reviewWanted: 'Bewertung erwartet',
       open: (n) => `${n} offen`,
       more: 'Die KI bittet hier außerdem um eine Bewertung.', show: 'Anzeigen',
+      follow: 'Der Arbeit folgen', followHint: 'Zum Projekt wechseln, an dem die KI arbeitet, hier und im SolidCraft-Fenster',
+      motions: 'Bewegungen', motionsHint: 'Bewegung abspielen, an einem Bild anhalten und es markieren.', play: 'Abspielen', frames: 'Bilder',
+      whyMotion: 'Was stimmt an dieser Bewegung nicht?', clear: 'keine Kollision', collisions: (n) => `${n} Kollision${n === 1 ? '' : 'en'}`,
     },
   };
 
-  let state = { key: '', project: '', projects: [], steps: [], request: null, more: 0, images: [], waiting: 0, lang: 'en' };
+  let state = { key: '', project: '', projects: [], steps: [], request: null, more: 0, images: [], motions: [], follow: true, waiting: 0, lang: 'en' };
   // The forms live here, one for each review and project, so neither a refresh
   // of the list nor a look at another project loses what was typed.
   const forms = new Map();
-  const emptyForm = () => ({ ratings: {}, comment: '', verdict: 'rework', expanded: {} });
+  const emptyForm = () => ({ ratings: {}, motions: {}, comment: '', verdict: 'rework', expanded: {} });
   let form = emptyForm();
   let shown = null;         // the key on the screen
   let t = TEXT.en;
@@ -51,7 +57,7 @@
       else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
       else if (value !== false && value != null) node.setAttribute(key, value === true ? '' : value);
     }
-    for (const child of children.flat()) {
+    for (const child of children.flat(Infinity)) {
       if (child == null || child === false) continue;
       node.append(child.nodeType ? child : document.createTextNode(String(child)));
     }
@@ -69,7 +75,8 @@
   // Tell the extension whether this form holds anything, so that it does not
   // move the user to another review in the middle of it.
   function changed() {
-    vscode.postMessage({ type: 'used', key: shown, used: Boolean(form.comment.trim() || Object.keys(form.ratings).length) });
+    vscode.postMessage({ type: 'used', key: shown, used: Boolean(form.comment.trim() || Object.keys(form.ratings).length
+      || Object.keys(form.motions).length) });
   }
 
   function projectNode() {
@@ -100,10 +107,34 @@
         step.open && el('button', { class: `icon bad${rating.rating === 'bad' ? ' on' : ''}`, title: t.bad, onclick: () => rate('bad') }, '👎')),
       facts && el('div', { class: 'facts' }, facts),
       rating.rating === 'bad' && el('div', { class: 'why' },
-        el('input', { type: 'text', placeholder: t.why, value: rating.comment || '',
+        el('input', { type: 'text', id: `why-${step.id}`, placeholder: t.why, value: rating.comment || '',
           oninput: (event) => { form.ratings[step.id].comment = event.target.value; } })),
       form.expanded[step.id] && el('pre', {}, pretty(step.input)),
       form.expanded[step.id] && step.result && el('pre', {}, pretty(step.result)));
+  }
+
+  function motionNode(motion) {
+    const rating = form.motions[motion.index] || {};
+    const rate = (value) => {
+      if (rating.rating === value) delete form.motions[motion.index];
+      else form.motions[motion.index] = { rating: value, comment: rating.comment || '' };
+      changed();
+      render();
+    };
+    const open = () => vscode.postMessage({ type: 'motion', key: state.key, index: motion.index });
+    const result = motion.collisions ? t.collisions(motion.collisions) : motion.checked ? t.clear : null;
+    return el('div', { class: 'motion' },
+      el('div', { class: 'head' },
+        el('img', { src: motion.uri, alt: '', onclick: open }),
+        el('div', { class: 'what' },
+          el('div', { class: 'title', title: motion.title }, motion.title),
+          el('div', { class: `note${motion.collisions ? ' hit' : ''}` }, `${motion.frames} ${t.frames}${result ? ' · ' + result : ''}`),
+          el('button', { onclick: open }, `▶ ${t.play}`)),
+        el('button', { class: `icon good${rating.rating === 'good' ? ' on' : ''}`, title: t.good, onclick: () => rate('good') }, '👍'),
+        el('button', { class: `icon bad${rating.rating === 'bad' ? ' on' : ''}`, title: t.bad, onclick: () => rate('bad') }, '👎')),
+      rating.rating === 'bad' && el('div', { class: 'why' },
+        el('input', { type: 'text', id: `motion-${motion.index}`, placeholder: t.whyMotion, value: rating.comment || '',
+          oninput: (event) => { form.motions[motion.index].comment = event.target.value; } })));
   }
 
   function render() {
@@ -113,7 +144,13 @@
     shown = state.key;
     const { key, project } = state;
     const upTo = state.steps.length ? state.steps[state.steps.length - 1].time : 0;
-    const focused = document.activeElement && document.activeElement.id;
+    // Everything is built anew: put the cursor back where it was afterwards.
+    const active = document.activeElement;
+    const focused = active && active.id;
+    const cursor = focused && 'selectionStart' in active && active.selectionStart !== null
+      ? [active.selectionStart, active.selectionEnd, active.scrollTop] : null;
+    const box = document.getElementById('comment');
+    const height = box && box.style.height;       // dragged larger by the user
     const open = state.steps.filter((step) => step.open).reverse();
     const old = state.steps.filter((step) => !step.open).reverse();
 
@@ -123,11 +160,16 @@
         el('button', { onclick: () => vscode.postMessage({ type: 'desktop' }) }, t.desktop),
         el('button', { onclick: () => vscode.postMessage({ type: 'capture' }) }, t.capture)),
       projectNode(),
+      el('label', { class: 'follow', title: t.followHint },
+        el('input', { type: 'checkbox', id: 'follow', checked: state.follow,
+          onchange: (event) => vscode.postMessage({ type: 'follow', on: event.target.checked }) }), t.follow),
       state.waiting > 0 && el('div', { class: 'waiting' }, t.waiting(state.waiting)),
       state.request && el('div', { class: 'request' }, el('b', {}, t.asks), state.request.summary),
 
       state.more > 0 && !state.request && el('div', { class: 'waiting' }, t.more, ' ',
         el('button', { onclick: () => vscode.postMessage({ type: 'openRequest', project }) }, t.show)),
+
+      state.motions.length > 0 && [el('h3', {}, t.motions), el('div', { class: 'note' }, t.motionsHint), state.motions.map(motionNode)],
 
       el('h3', {}, t.pictures),
       state.images.length
@@ -159,20 +201,25 @@
       old.length ? el('h3', {}, t.earlier) : null,
       old.map(stepNode)).childNodes);
 
-    if (focused) {
-      const again = document.getElementById(focused);
-      if (again) again.focus();
+    if (height) document.getElementById('comment').style.height = height;
+    const again = focused && document.getElementById(focused);
+    if (again) {
+      // not in a window that lost the keyboard: that would take it from the chat
+      if (document.hasFocus()) again.focus({ preventScroll: true });
+      if (cursor) { again.setSelectionRange(cursor[0], cursor[1]); again.scrollTop = cursor[2]; }
     }
   }
+
+  let composing = false;
+  document.addEventListener('compositionstart', () => { composing = true; });
+  document.addEventListener('compositionend', () => { composing = false; setTimeout(render); });
 
   window.addEventListener('message', (event) => {
     const message = event.data;
     if (message.type === 'state') {
-      // Do not rebuild under the user's cursor while they type a reason.
-      const active = document.activeElement;
-      const typing = active && (active.tagName === 'TEXTAREA' || (active.tagName === 'INPUT' && active.type === 'text'));
       state = message;
-      if (!typing || state.key !== shown) render();
+      // An input method (accents, Chinese, ...) would lose the character in work.
+      if (!composing || state.key !== shown) render();
     } else if (message.type === 'reset') {
       forms.delete(message.key);
       render();

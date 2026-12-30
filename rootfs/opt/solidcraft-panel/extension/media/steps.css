@@ -42,3 +42,13 @@ h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; opacity:
 .step .why { margin: 4px 0 0 14px; }
 .verdict { display: flex; gap: 14px; margin: 6px 0; }
 .empty { opacity: .6; margin: 16px 0; }
+.follow { display: flex; align-items: center; gap: 6px; margin: 6px 0; cursor: pointer; }
+.follow input { margin: 0; }
+.motion { border: 1px solid var(--vscode-widget-border, #8884); border-radius: 3px; padding: 6px; margin: 6px 0; }
+.motion .head { display: flex; gap: 8px; align-items: flex-start; }
+.motion img { width: 84px; height: 60px; object-fit: contain; background: #0003; cursor: pointer; flex: none; }
+.motion .what { flex: 1; min-width: 0; }
+.motion .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.motion .note { font-size: 11px; margin: 2px 0 4px; }
+.motion .note.hit { color: var(--vscode-testing-iconFailed, #f85149); opacity: 1; }
+.motion .why { margin-top: 6px; }

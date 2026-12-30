@@ -11,6 +11,7 @@ guide show Claude Code as an example.
 - [Open the panel](#open-the-panel)
 - [Follow the steps](#follow-the-steps)
 - [Review the work](#review-the-work)
+- [Check what moves](#check-what-moves)
 - [Give feedback on your own](#give-feedback-on-your-own)
 - [How the chat picks up your review](#how-the-chat-picks-up-your-review)
 - [Several projects at once](#several-projects-at-once)
@@ -28,7 +29,7 @@ Click the speech bubble with the cube in the activity bar on the left.
 ![Web console with the SolidCraft panel on the left and the SolidCraft desktop on the right](images/panel-overview.png)
 
 The SolidCraft desktop opens as a tab when the console starts. If you closed it, *Open SolidCraft*
-brings it back. Claude Code has its own symbol in the activity bar, the spark; the chat for Copilot
+brings it back. Its window shows the design of the project chosen in the panel, as last saved. Claude Code has its own symbol in the activity bar, the spark; the chat for Copilot
 and Ollama opens with Ctrl+Alt+I. To see the chat and
 the model side by side, drag one of the tabs to the edge of the window.
 
@@ -37,6 +38,10 @@ the model side by side, drag one of the tabs to the edge of the window.
 Every command the AI runs in SolidCraft, every slicer run and every stress check appears under
 **Steps**, newest first. A green dot means it worked, a red one that it failed. Slicer runs and
 stress checks also show their key figures.
+
+This includes designs the AI builds with a script in the terminal (`solidcraft-cli run ... --save`). The
+SolidCraft window then loads the new file by itself. If you have unsaved changes to that design in the window,
+they are kept, and the panel asks before it loads the file.
 
 Click the name of a step to see what was sent and what came back:
 
@@ -86,6 +91,27 @@ says where to look.
 
 Then press *Send to the AI*. The steps move to *Reviewed earlier*, so the next review starts with
 the new ones only.
+
+## Check what moves
+
+For hinges, slides, gears and the like the AI can add **motions** to its request. They are listed above the
+pictures. *Play* opens the player in a tab.
+
+| Control | Use |
+|---|---|
+| *Play*, *Pause*, space | Run the motion. *Loop* repeats it |
+| ◀ ▶, arrow keys, time line | Go frame by frame, or to any place |
+| *Speed* | 0.25× to 2× |
+| Red bar under the time line | Parts collide here. Click it to go there. The line below names the parts and the volume they share |
+| *Mark this frame* | Draw on this frame as on any picture. The AI is told which frame and step it is |
+| *Show in SolidCraft* | Open the design in the app, to turn it and look closer |
+| *Move in SolidCraft* | The mechanism in the app follows the time line. Drag the time line to move it by hand |
+
+Rate each motion in the panel with 👍 or 👎; a 👎 gets a line for the reason.
+
+*Move in SolidCraft* does not change the design. It needs a motion study in it. A design that a script
+builds without joints can only be played, not moved in the app. "Not checked for collisions" under the time line
+means that the AI sent no complete check: ask it for one if it matters.
 
 ## Give feedback on your own
 
@@ -215,6 +241,9 @@ Steps, pictures, comments and reviews are those of the project chosen there.
 
 <img src="images/projects.png" alt="Project list showing wall-hook with the note: review wanted" width="420">
 
+Choosing a project also opens its design in the SolidCraft window. With **Follow the work** switched on, the
+panel and the window go to the project the AI is working on; choosing a project by hand switches it off.
+
 A project that waits for you is marked "review wanted". You can answer open reviews in any order,
 and what you have typed is kept when you switch.
 
@@ -244,6 +273,8 @@ In the web console's settings, search for "SolidCraft":
 |---|---|
 | No steps appear while the AI works | Start a new chat; one that ran before a container update does not report its steps. In the VS Code chat, restart the servers with *MCP: List Servers* from the command palette |
 | "Could not capture the view" | SolidCraft is closed or has no design open. Start it from the desktop's right-click menu and open the design |
+| The SolidCraft window shows an empty or another design | Choose the project in the panel. "SolidCraft is not running": start it from the desktop's right-click menu |
+| The panel is missing | The web console is in restricted mode (note at the top): choose *Manage*, then *Trust* |
 | The SolidCraft tab stays black | Close the tab and press *Open SolidCraft* |
 | "Feedback waiting" does not go away | Write "see my feedback" in the chat. If it stays, the chat belongs to another project: write in one started in this project or in the workspace folder |
 | "This review is no longer open" | It was answered in another window, or the AI has asked again. Answer the new request |

@@ -44,7 +44,7 @@ Subfolders have fixed names. Create one when its first file arrives, not before:
 | `measurements/` | Measuring sheets and the values the user measured |
 | `print/` | Parts as exported for printing (STL, 3MF, STEP), in print orientation |
 | `slicer/` | Slicer profiles and plate projects |
-| `preview/` | Pictures of the design |
+| `preview/` | Pictures and animations (`.gif`) of the design |
 | `checks/` | Reports of slicer, stress and collision checks |
 | `analysis/` | Calculations and their charts |
 | `manual/` | Assembly instructions |
@@ -52,6 +52,9 @@ Subfolders have fixed names. Create one when its first file arrives, not before:
 
 Do not add variants of these (`print_new/`, `preview2/`): replace the files and let Git keep the
 old ones.
+
+A mechanism is built from components with joints and gets a motion study for each movement, so that it can
+be checked for collisions and the user can review it in motion (`mcp-guides/review.md`, "For the AI").
 
 ## Keep it under Git
 
@@ -128,7 +131,7 @@ mkdir -p tmp && git show before-split-lid:Lid.sc > tmp/Lid_before-split-lid.sc
 
 Open that file in SolidCraft to look at it or to export from it. If the user wants to go back to
 it for good, close the main design in SolidCraft, copy the old file over it, open it again and
-commit. SolidCraft does not reload a file that is already open.
+commit. SolidCraft does not reload a file by itself when it is already open.
 
 ## Ask first
 

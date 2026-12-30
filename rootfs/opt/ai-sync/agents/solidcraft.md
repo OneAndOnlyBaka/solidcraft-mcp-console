@@ -22,6 +22,10 @@ there shows up on their screen.
    and that picture, and wait for its answer. The user rates in the panel; asking in the chat text
    does not reach it. On "rework", change what was marked or rejected and call it again.
 
+6. If parts move, make them components with joints and add `motions` to the review: `motion.study`, save,
+   `motion.interference`, `motion.export_animation` to a `.gif` in the project's folder, then
+   `"motions": [{"path": "...gif", "title": "...", "design": "...sc", "study": "...", "collisions": <reply>}]`.
+
 Example, a plate with a hole through its middle, tool by tool. Follow this order:
 
     call_command {"id": "file.new", "params": {"new_tab": true}}

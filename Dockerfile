@@ -246,6 +246,8 @@ RUN \
 # stress-check MCP servers, the project skill, the sharing
 # of skills, agents and instructions and the s6-overlay hooks provided by the linuxserver base image.
 # Menu entries of slicers that were left out are removed.
+# /usr/local/bin/solidcraft-cli stands in front of the real one (/usr/bin), so
+# that designs saved from the terminal show up in the SolidCraft panel, too.
 # Carriage returns are stripped from the copied files: a checkout with CRLF
 # line endings (Git for Windows without this repository's .gitattributes, a
 # ZIP download edited on Windows) would otherwise build fine and then fail at
@@ -267,6 +269,9 @@ RUN sed -i 's/\r$//' \
   chmod +x /custom-cont-init.d/*.sh /custom-services.d/* /opt/skills-git/skills-git /opt/ai-sync/ai-sync && \
   ln -s /opt/skills-git/skills-git /usr/local/bin/skills-git && \
   ln -s /opt/ai-sync/ai-sync /usr/local/bin/ai-sync && \
+  [ -x /usr/bin/solidcraft-cli ] && chmod +x /opt/review-mcp/cli.py && \
+  ln -s /opt/review-mcp/cli.py /usr/local/bin/solidcraft-cli && \
+  [ "$(command -v solidcraft-cli)" = /usr/local/bin/solidcraft-cli ] && \
   for name in crealityprint bambustudio; do \
     [ -d "/opt/${name}" ] || sed -i "\\#/usr/local/bin/${name}<#d" /defaults/menu.xml /defaults/menu_wayland.xml; \
   done

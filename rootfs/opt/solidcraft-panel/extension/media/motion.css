@@ -1,0 +1,23 @@
+html, body { height: 100%; margin: 0; padding: 0; }
+body { color: var(--vscode-foreground); font-size: var(--vscode-font-size); }
+#app { display: flex; flex-direction: column; height: 100%; }
+.stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 10px; }
+.stage img { max-width: 100%; max-height: 100%; object-fit: contain; background: #0003; }
+.panel { padding: 6px 12px 10px; border-top: 1px solid var(--vscode-widget-border, #8884); }
+.row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.gap { flex: 1; }
+.track { position: relative; }
+.track input { display: block; width: 100%; margin: 0; accent-color: var(--vscode-focusBorder); }
+.hits { position: relative; height: 8px; margin: 3px 8px 0; background: var(--vscode-scrollbarSlider-background, #8884); border-radius: 2px; }
+.hits button { position: absolute; top: 0; height: 8px; min-width: 5px; padding: 0; border: 0; border-radius: 2px;
+  background: var(--vscode-testing-iconFailed, #f85149); }
+.place { font-variant-numeric: tabular-nums; min-width: 150px; }
+.hit { color: var(--vscode-testing-iconFailed, #f85149); }
+.collision { display: block; background: transparent; border: 0; padding: 2px 0; text-align: left; color: var(--vscode-testing-iconFailed, #f85149); }
+.list { max-height: 88px; overflow: auto; margin-top: 4px; }
+.note { opacity: .75; margin-top: 4px; }
+button, select { font: inherit; color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground);
+  border: 1px solid var(--vscode-button-border, transparent); border-radius: 2px; padding: 3px 9px; cursor: pointer; }
+button.on { outline: 2px solid var(--vscode-focusBorder); }
+button.primary { color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.collision:hover { text-decoration: underline; }

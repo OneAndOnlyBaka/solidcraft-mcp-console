@@ -4,19 +4,22 @@
 The panel is the code-server extension of this image. This server and the panel
 exchange files in a state folder (see common.py):
 
-  request_review    shows the user a summary and pictures of the design in the
-                    panel and waits for their verdict: each step rated, places
-                    marked on the pictures, accept or rework
+  request_review    shows the user a summary, pictures and motions of the design
+                    in the panel and waits for their verdict: each step and
+                    motion rated, places marked on pictures and on frames of a
+                    motion, accept or rework
   pending_feedback  fetches feedback the user gave in the panel on their own,
                     or a review that arrived after request_review stopped waiting
 
-MCP over stdio, JSON-RPC 2.0, one message per line. No network, no dependencies.
+MCP over stdio, JSON-RPC 2.0, one message per line. No network. Pillow, which
+is part of the image, takes animations apart; everything else is standard library.
 """
 import argparse
 import base64
 import json
 import os
 import queue
+import shutil
 import sys
 import threading
 import time
@@ -25,13 +28,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
 
 SERVER_NAME = "review"
-SERVER_VERSION = "1.2.0"
+SERVER_VERSION = "1.3.0"
 GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUIDE.md")
 GUIDE_URI = "guide://usage"
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_TIMEOUT = 900       # seconds request_review waits for the user
 PROGRESS_EVERY = 15         # seconds between two signs of life while it waits
-MAX_IMAGES = 6              # pictures per request, and per reply
+MAX_IMAGES = 6              # pictures per request
+MAX_REPLY_IMAGES = 10       # pictures per reply: those, and frames the user marked
+MAX_MOTIONS = 4             # motions per request
+MAX_FRAMES = 300            # frames per motion
+FRAME_SIDE = 1280           # long side of a frame in the panel, in pixels
 MAX_IMAGE_BYTES = 4 * 1024 * 1024
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 
@@ -62,6 +69,105 @@ def checked_image(path):
     if not os.path.isfile(real):
         raise ToolError(f"image not found: {path} (take it with the CAD server's screenshot tool and its `path`)")
     return real
+
+
+def collisions_of(value):
+    """The `collisions` of a motion: the reply of motion.interference, or its list
+    of collisions. Returns (list for the panel, was the whole motion checked,
+    the study's length in steps or None)."""
+    if value is None:
+        return [], False, None
+    report = value if isinstance(value, dict) else {"collisions": value}
+    found = report.get("collisions")
+    if not isinstance(found, list) or not all(isinstance(entry, dict) for entry in found):
+        raise ToolError("collisions is the reply of motion.interference, or its list `collisions`")
+    slim = []
+    for entry in found[:50]:
+        ranges = [part for part in entry.get("steps") or [] if isinstance(part, list) and len(part) == 2
+                  and all(isinstance(end, (int, float)) for end in part)]
+        slim.append({"a": str(entry.get("a", "?")), "b": str(entry.get("b", "?")), "steps": ranges,
+                     "volume_mm3": entry.get("volume_mm3")})
+    whole = (not report.get("truncated") and report.get("stopped_at") is None
+             and (bool(found) or report.get("clear", True) is not False))
+    length = report.get("steps")
+    return slim, whole, length if isinstance(length, (int, float)) and length > 0 else None
+
+
+def frames_of(path, fps, folder):
+    """Take an animation apart: a GIF, an APNG, or a folder of pictures as
+    motion.export_animation writes it. A copy, so that the panel shows what the
+    review was asked for even if the file is written again meanwhile.
+    Returns [{path, ms}]."""
+    from PIL import Image, ImageSequence
+    if os.path.isdir(path):
+        names = sorted(name for name in os.listdir(path)
+                       if os.path.splitext(name)[1].lower() in IMAGE_TYPES)
+        count = len(names)
+        sources = (Image.open(os.path.join(path, name)) for name in names)
+    else:
+        animation = Image.open(path)
+        count = getattr(animation, "n_frames", 1)
+        sources = ImageSequence.Iterator(animation)
+    if not 2 <= count <= MAX_FRAMES:
+        raise ToolError(f"a motion has 2 to {MAX_FRAMES} frames, this one has {count}: {path} "
+                        "(motion.export_animation takes `samples`)")
+    os.makedirs(folder)
+    frames = []
+    for number, source in enumerate(sources, start=1):
+        ms = 1000 / fps if fps else float(source.info.get("duration") or 0) or 50
+        picture = source.convert("RGBA")
+        picture.thumbnail((FRAME_SIDE, FRAME_SIDE))
+        flat = Image.new("RGB", picture.size, "white")
+        flat.paste(picture, mask=picture.getchannel("A"))
+        target = os.path.join(folder, "%04d.jpg" % number)
+        flat.save(target, quality=88)
+        frames.append({"path": target, "ms": round(min(max(ms, 10), 10000))})
+    return frames
+
+
+def checked_motion(motion, folder):
+    if not isinstance(motion, dict) or not isinstance(motion.get("path"), str):
+        raise ToolError("each motion is {path, title, design, study, collisions}")
+    path = os.path.realpath(motion["path"])
+    if not any(path == base or path.startswith(base + os.sep) for base in ALLOWED):
+        raise ToolError(f"motion is outside the allowed folders: {motion['path']}")
+    if not os.path.isdir(path) and os.path.splitext(path)[1].lower() not in (".gif", ".apng"):
+        raise ToolError(f"a motion is a .gif, an .apng or a folder of PNG frames: {motion['path']}")
+    if not os.path.exists(path):
+        raise ToolError(f"motion not found: {motion['path']} (write it with motion.export_animation)")
+    fps = motion.get("fps")
+    if fps is not None and (isinstance(fps, bool) or not isinstance(fps, (int, float)) or not 0 < fps <= 100):
+        raise ToolError("fps is a number up to 100")
+    design = motion.get("design")
+    if design is not None:
+        if not isinstance(design, str) or not os.path.isfile(design) or common.project_of(design) is None:
+            raise ToolError(f"design is the path of a saved design in the workspace: {design}")
+        design = os.path.normpath(design)
+    study = motion.get("study")
+    if study is not None and (isinstance(study, bool) or not isinstance(study, (str, int))):
+        raise ToolError("study is the name of the motion study in the design")
+    collisions, whole, length = collisions_of(motion.get("collisions"))
+    try:
+        frames = frames_of(path, fps, folder)
+    except (OSError, SyntaxError) as error:
+        raise ToolError(f"the animation cannot be read: {motion['path']} ({error})")
+    # a study has as many steps as frames less one, unless told otherwise
+    steps = length or (len(frames) - 1 if study is not None else None)
+    return {"title": str(motion.get("title") or os.path.basename(path)), "path": path, "design": design,
+            "study": study, "steps": steps, "frames": frames, "collisions": collisions, "checked": whole}
+
+
+def drop_old_motions():
+    """The frames of requests that are gone."""
+    try:
+        for name in os.listdir(common.MOTIONS):
+            if not os.path.exists(os.path.join(common.REQUESTS, name + ".json")):
+                # not those another session is writing right now
+                folder = os.path.join(common.MOTIONS, name)
+                if os.path.getmtime(folder) < time.time() - 600:
+                    shutil.rmtree(folder, ignore_errors=True)
+    except OSError:
+        pass
 
 
 def project_named(value):
@@ -106,13 +212,19 @@ def reply_of(item):
         "comment": item.get("comment", ""),
         "steps_rejected": [step for step in item.get("steps", []) if step.get("rating") == "bad"],
         "steps_approved": len([step for step in item.get("steps", []) if step.get("rating") == "good"]),
+        "motions_rejected": [{"title": motion.get("title"), "comment": motion.get("comment", "")}
+                             for motion in item.get("motions", []) if motion.get("rating") == "bad"],
+        "motions_approved": [motion.get("title") for motion in item.get("motions", [])
+                             if motion.get("rating") == "good"],
         "pictures": [],
         "record": item.get("record"),
     }
     pictures = []
-    for number, image in enumerate(item.get("images", [])[:MAX_IMAGES], start=1):
+    for number, image in enumerate(item.get("images", [])[:MAX_REPLY_IMAGES], start=1):
         entry = {"picture": number, "title": image.get("title", ""), "file": image.get("path"),
                  "marks": image.get("marks", [])}
+        if image.get("motion"):     # a frame of a motion: which, and at which step of the study
+            entry["motion"] = image["motion"]
         path = image.get("path")
         try:
             if path and os.path.getsize(path) <= MAX_IMAGE_BYTES:
@@ -137,6 +249,7 @@ def deliver(path):
         return None
     # an answered review is no longer open in the panel
     remove(os.path.join(common.REQUESTS, os.path.basename(path)))
+    drop_old_motions()
     return common.read_json(target)
 
 
@@ -177,15 +290,30 @@ def request_review(args, given_up, still_waiting):
     if project is None:
         project = project_here() or project_of_images(shown)
 
+    motions = args.get("motions") or []
+    if not isinstance(motions, list) or len(motions) > MAX_MOTIONS:
+        raise ToolError(f"motions is a list of at most {MAX_MOTIONS} animations")
+
     common.ensure_dirs()
-    replace_older(project)
     # with the process id: two sessions may ask in the same millisecond
     request_id = "%d-%d" % (time.time() * 1000, os.getpid())
+    folder = os.path.join(common.MOTIONS, request_id)
+    try:
+        moving = [checked_motion(motion, os.path.join(folder, str(number)))
+                  for number, motion in enumerate(motions, start=1)]
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    if project == "" and args.get("project") in (None, ""):
+        project = next((found for found in (common.project_of(motion["design"] or motion["path"])
+                                            for motion in moving) if found), "")
+    replace_older(project)
+    drop_old_motions()
     path = os.path.join(common.REQUESTS, f"{request_id}.json")
     answer = os.path.join(common.OUTBOX, f"{request_id}.json")
     deadline = time.time() + timeout_seconds()
     request = {"id": request_id, "time": time.time(), "summary": summary.strip(), "project": project,
-               "images": shown, "pid": os.getpid(), "until": deadline}
+               "images": shown, "motions": moving, "pid": os.getpid(), "until": deadline}
     common.write_json(path, request)
 
     told = time.time()
@@ -212,7 +340,7 @@ def request_review(args, given_up, still_waiting):
             data, pictures = reply_of(item)
             data["next"] = ("The user accepted the work." if item.get("verdict") == "accept" else
                             "Rework what the user rejected or marked, then call request_review again with "
-                            "new pictures of the changed places.")
+                            "new pictures of the changed places, and new motions of what moves.")
             return data, pictures
         if late:
             break
@@ -251,7 +379,7 @@ def pending_feedback(args, given_up, still_waiting):
             continue
         data, images = reply_of(item)
         items.append(data)
-        pictures.extend(images[:max(0, MAX_IMAGES - len(pictures))])
+        pictures.extend(images[:max(0, MAX_REPLY_IMAGES - len(pictures))])
     result = {"feedback": items,
               "note": "Pictures follow in the order listed. A mark's x and y are fractions of the picture's "
                       "width and height from the top left." if items else "Nothing is waiting."}
@@ -281,7 +409,8 @@ TOOLS = [
                        "labels) and accepts the work or asks for rework. The reply holds the verdict, the "
                        "rejected steps with comments, the marks as text and the marked pictures. Take the "
                        "pictures first with the CAD server's screenshot tool (`path`), from the views that "
-                       "show what changed. Waits up to 15 minutes; a reply with status \"pending\" means the "
+                       "show what changed. If parts move, also pass `motions`: the user plays them, marks single "
+                       "frames and rates each. Waits up to 15 minutes; a reply with status \"pending\" means the "
                        "user has not answered yet.",
         "inputSchema": {
             "type": "object",
@@ -295,6 +424,25 @@ TOOLS = [
                                                     "title": {"type": "string",
                                                               "description": "The view, e.g. \"front, lid open\""}},
                                      "required": ["path"]}},
+                "motions": {"type": "array", "maxItems": MAX_MOTIONS,
+                            "description": "Motions of a mechanism to play and rate, one entry per motion",
+                            "items": {"type": "object",
+                                      "properties": {
+                                          "path": {"type": "string",
+                                                   "description": "What motion.export_animation wrote: a .gif, an .apng "
+                                                                  f"or a folder of PNG frames; 2 to {MAX_FRAMES} frames"},
+                                          "title": {"type": "string",
+                                                    "description": "What moves, e.g. \"lid opens, 0 to 110 degrees\""},
+                                          "design": {"type": "string",
+                                                     "description": "The saved .sc, so that the user can open it in SolidCraft"},
+                                          "study": {"type": ["string", "integer"],
+                                                    "description": "The motion study in `design`: the user can then move the "
+                                                                   "mechanism in SolidCraft with the player's slider"},
+                                          "collisions": {"type": ["object", "array"],
+                                                         "description": "The reply of motion.interference for this study; shown "
+                                                                        "on the time line"},
+                                          "fps": {"type": "number", "description": "Frames per second, for a folder of frames"}},
+                                      "required": ["path", "title"]}},
                 "project": {"type": "string",
                             "description": "Folder of the project the work belongs to, absolute or relative "
                                            "to where you were started. Always give it when several projects "

@@ -1,5 +1,6 @@
 """The steps of the SolidCraft panel: one line in steps.jsonl per tool call of
-the CAD servers, written by tap.py whichever AI made the call.
+the CAD servers, written by tap.py whichever AI made the call, and one per
+design saved with solidcraft-cli in the terminal, written by cli.py.
 """
 import json
 import os
@@ -8,6 +9,8 @@ import time
 import common
 
 CHECK_SERVERS = ("crealityprint", "bambustudio", "fem")
+OPENING = ("doc.open", "file.save", "file.save_as")     # commands whose path is the design worked on
+DESIGN_TYPES = (".sc", ".scprt", ".scasm")
 MAX_TEXT = 4000
 SESSION_DAYS = 30
 
@@ -62,6 +65,25 @@ def title_of(tool, tool_input):
             shown = ", ".join(names[:4]) + (", ..." if len(names) > 4 else "")
             return "%s: %d commands (%s)" % (tool, len(names), shown)
     return tool
+
+
+def design_of(tool_input):
+    """The file of the design a call works on, None if it does not name one."""
+    if not isinstance(tool_input, dict):
+        return None
+    calls = [tool_input]
+    for key in ("commands", "steps"):
+        if isinstance(tool_input.get(key), list):
+            calls.extend(call for call in tool_input[key] if isinstance(call, dict))
+    named = [tool_input.get("document")]
+    for call in calls:
+        params = call.get("params")
+        if (call.get("id") or call.get("command")) in OPENING and isinstance(params, dict):
+            named.append(params.get("path"))
+    named = [os.path.normpath(name) for name in named
+             if isinstance(name, str) and name.lower().endswith(DESIGN_TYPES)
+             and name.startswith(common.WORKSPACE + os.sep)]
+    return named[-1] if named else None
 
 
 def facts_of(text):
@@ -122,9 +144,11 @@ def project_for(session, cwd, paths):
     return project
 
 
-def record(server, tool, tool_input, response, error, session, cwd):
+def record(server, tool, tool_input, response, error, session, cwd, design=None, outside=False):
     """Write one call down; returns the project it belongs to. `error` is set
-    if the call got a protocol error instead of a result."""
+    if the call got a protocol error instead of a result. `design` is the design
+    file it worked on, if the caller knows; `outside`: written without the app,
+    whose window then still holds the older state."""
     text = "\n".join(texts_of(error if error is not None else response))
     strings = []
     strings_in(tool_input, strings)
@@ -145,6 +169,8 @@ def record(server, tool, tool_input, response, error, session, cwd):
         "result": text[:MAX_TEXT],
         "facts": facts_of(text) if server in CHECK_SERVERS else {},
         "paths": paths[:20],
+        "design": design or (design_of(tool_input) if server == "solidcraft" else None),
+        "outside": outside,
     }
     # one write, so that the lines of sessions running side by side do not mix
     line = (json.dumps(step, ensure_ascii=False) + "\n").encode("utf-8")

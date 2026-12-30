@@ -128,11 +128,14 @@ The speech bubble with the cube in the activity bar opens the SolidCraft panel:
 - **Marks on pictures.** Click a picture of the part and draw on it, in eight colours: a circle around a
   spot, an arrow, a numbered label with a note ("2 mm higher"). The AI receives the marked picture and
   the notes.
+- **Motions.** For a mechanism the AI adds animations: play them, go frame by frame, see where parts collide, mark a
+  frame, or move the mechanism in the SolidCraft window with the time line.
 - **Feedback at any time.** Turn the model to a spot, press *Capture view*, mark it and send it.
   Then say "see my feedback" in the chat.
 - **Several projects at once.** Steps, reviews and feedback are kept apart by project (the nearest
-  Git repository, also in subfolders). A list at the top of the panel switches between them, and
-  feedback reaches only chats working on that project. All chats share one SolidCraft app;
+  Git repository, also in subfolders). A list at the top of the panel switches between them and
+  shows the chosen project's design in the SolidCraft window; with *Follow the work* both go where the AI works.
+  Feedback reaches only chats working on that project. All chats share one SolidCraft app;
   the guide says how the AI addresses its own design in it.
 
 Each review is saved with its pictures in the `reviews/` folder of the project.
@@ -142,7 +145,8 @@ up your review. The reference for the server behind it is
 [rootfs/opt/review-mcp/GUIDE.md](rootfs/opt/review-mcp/GUIDE.md).
 
 How it is put together: a small pass-through in front of the CAD servers (`tap.py`) writes each tool
-call to a file the panel watches, whichever AI made it; the `review` MCP server hands the AI's request to the panel and waits for your
+call to a file the panel watches, whichever AI made it; `cli.py`, in front of `solidcraft-cli`, does so for designs
+saved from the terminal; the `review` MCP server hands the AI's request to the panel and waits for your
 answer; the desktop tab shows the Selkies stream through the web console's own proxy
 (`/proxy/3000/`). Nothing of this leaves the container.
 
@@ -578,10 +582,11 @@ solidcraft-mcp-console/
     ├── opt/review-mcp/                          # steps and review: the AI works and asks, the user answers in the panel
     │   ├── server.py                            #   MCP server: request_review, pending_feedback
     │   ├── tap.py, steps.py                     #   pass-through in front of the CAD servers: records the steps for any AI
+    │   ├── cli.py                               #   in front of solidcraft-cli: records designs saved from the terminal
     │   ├── hook.py                              #   Claude Code hook: announces waiting feedback
     │   ├── managed-settings.json                #   registers the hook, copied to /etc/claude-code
     │   └── GUIDE.md                             #   how to use panel and server
-    ├── opt/solidcraft-panel/                    # code-server extension: desktop tab, steps, review, marking pictures
+    ├── opt/solidcraft-panel/                    # code-server extension: desktop tab, steps, review, marking pictures, playing motions
     │   ├── extension/                           #   plain JavaScript, no build step, no dependencies
     │   └── build_vsix.py                        #   packs it at image build
     ├── opt/project-skill/                       # skill "new-project": project layout, Git, ignore rules

@@ -1,13 +1,16 @@
 """Shared by the review MCP server, tap.py and the Claude Code hook: where the
 files exchanged with the SolidCraft panel (the code-server extension) live.
 
-  steps.jsonl      one line per tool call of the CAD servers, written by tap.py
+  steps.jsonl      one line per tool call of the CAD servers, written by tap.py,
+                   and per design saved with solidcraft-cli, written by cli.py
   requests/<id>.json  the reviews the AI asked for, one file each, written by
                    server.py
+  motions/<id>/    the frames of the motions shown with a request
   outbox/<id>.json what the user sent from the panel: the answer to a request
                    (same id) or feedback given without one
   delivered/       outbox files the AI has received
   sessions/<id>    the project an AI's session worked on last, written by tap.py
+  shown.json       when the panel last loaded each design in the app (panel only)
   reviewed.json    up to when the steps of each project are reviewed (panel only)
 
 Steps, requests and outbox items carry their project: its folder relative to
@@ -22,6 +25,7 @@ import time
 STATE_DIR = os.environ.get("SOLIDCRAFT_PANEL_DIR", "/config/.local/state/solidcraft-panel")
 STEPS = os.path.join(STATE_DIR, "steps.jsonl")
 REQUESTS = os.path.join(STATE_DIR, "requests")
+MOTIONS = os.path.join(STATE_DIR, "motions")
 OUTBOX = os.path.join(STATE_DIR, "outbox")
 DELIVERED = os.path.join(STATE_DIR, "delivered")
 SESSIONS = os.path.join(STATE_DIR, "sessions")
@@ -29,7 +33,7 @@ WORKSPACE = os.path.normpath(os.environ.get("SOLIDCRAFT_WORKSPACE", "/config/wor
 
 
 def ensure_dirs():
-    for folder in (STATE_DIR, REQUESTS, OUTBOX, DELIVERED, SESSIONS):
+    for folder in (STATE_DIR, REQUESTS, MOTIONS, OUTBOX, DELIVERED, SESSIONS):
         os.makedirs(folder, exist_ok=True)
 
 
