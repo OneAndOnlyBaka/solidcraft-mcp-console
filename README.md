@@ -33,7 +33,8 @@ Here you draw on it:
 - **Speak up any time.** Turn the model, capture the view, mark it, and say "see my
   feedback" in the chat.
 - **Works with the AI you use.** Claude Code, GitHub Copilot or an Ollama model on your own machine.
-- **Nothing gets lost.** Every review is saved with its pictures in the project, ready to commit.
+- **Nothing gets lost.** Every review is saved with its pictures in the project's folder, and what you decided
+  goes into the project's notes.
 
 It is part of the image, there is nothing extra to install. **[See how it works, with screenshots](doc/review-panel.md)**
 
@@ -134,11 +135,12 @@ The speech bubble with the cube in the activity bar opens the SolidCraft panel:
   Then say "see my feedback" in the chat.
 - **Several projects at once.** Steps, reviews and feedback are kept apart by project (the nearest
   Git repository, also in subfolders). A list at the top of the panel switches between them and
-  shows the chosen project's design in the SolidCraft window; with *Follow the work* both go where the AI works.
+  shows the chosen project's design in the SolidCraft window, always in its newest version; a second list picks
+  another design of the project. With *Follow the work* both go where the AI works.
   Feedback reaches only chats working on that project. All chats share one SolidCraft app;
   the guide says how the AI addresses its own design in it.
 
-Each review is saved with its pictures in the `reviews/` folder of the project.
+Each review is saved with its pictures in the `reviews/` folder of the project. Git leaves that folder out.
 
 **[Guide with screenshots: doc/review-panel.md](doc/review-panel.md)**, including how the chat picks
 up your review. The reference for the server behind it is
@@ -146,7 +148,7 @@ up your review. The reference for the server behind it is
 
 How it is put together: a small pass-through in front of the CAD servers (`tap.py`) writes each tool
 call to a file the panel watches, whichever AI made it; `cli.py`, in front of `solidcraft-cli`, does so for designs
-saved from the terminal; the `review` MCP server hands the AI's request to the panel and waits for your
+saved from the terminal; the panel compares the designs open in the app with their files and loads changed ones; the `review` MCP server hands the AI's request to the panel and waits for your
 answer; the desktop tab shows the Selkies stream through the web console's own proxy
 (`/proxy/3000/`). Nothing of this leaves the container.
 
@@ -345,7 +347,8 @@ into `.agents/skills/new-project/` of the workspace. In short:
   (`before-<change>`), for a printed state (`printed-YYYY-MM-DD`) and for an approved one (`v1`).
   Tags take the place of copies of the design file.
 - Ignored are SolidCraft's lock files and `.sc.bak` backups, scratch folders, G-code, FEM results,
-  archives and local settings. Designs, exported parts and pictures are committed.
+  archives and local settings, and working states: reviews, preview pictures, measuring sheets and check results.
+  Designs, exported parts, scripts and measured values are committed.
 - A project without a remote stays local. If a project has one (you cloned it or added a remote),
   the AI notices, asks once whether to push after every commit, only when told or never, and
   keeps to that. It never force-pushes. The container holds no Git credentials unless you put
@@ -353,7 +356,8 @@ into `.agents/skills/new-project/` of the workspace. In short:
 
 The skill is refreshed on every start, so do not edit it. Your own rules (other folder names,
 commit messages in your language, a remote) go into the workspace's `AGENTS.md` (or `CLAUDE.md`); they win.
-Projects that exist already are left alone until you ask the AI to put one under Git.
+Projects that exist already are left alone until you ask the AI to put one under Git, or to take the working
+states out of its repository (`scripts/untrack_scratch.sh` in the skill; the files stay on disk).
 
 Commits are made as "SolidCraft Workspace" unless you set `GIT_USER_NAME` and `GIT_USER_EMAIL` in
 `.env` before the first start, or run `git config --global user.name "..."` in the web console's
@@ -592,7 +596,8 @@ solidcraft-mcp-console/
     ├── opt/project-skill/                       # skill "new-project": project layout, Git, ignore rules
     │   ├── SKILL.md                             #   the rules
     │   ├── template/                            #   .gitignore, .gitattributes and AGENTS.md of a new project
-    │   └── scripts/new_project.sh               #   creates the folder and the repository
+    │   ├── scripts/new_project.sh               #   creates the folder and the repository
+    │   └── scripts/untrack_scratch.sh           #   takes working states out of an older project's repository
     ├── opt/ai-sync/                             # skills, agents and instructions for every AI
     │   ├── ai-sync                              #   the command: from .agents to the folders each AI reads
     │   └── agents/solidcraft.md                 #   agent with the CAD tools only, for small models

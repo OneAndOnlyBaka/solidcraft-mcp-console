@@ -3,7 +3,7 @@
 
 An AI may build a design in the terminal, `solidcraft-cli run part.json --save Part.sc`,
 instead of through the MCP server. That neither passes tap.py nor shows in the
-app's window. So a run that saves a design into the workspace is written down
+app's window. So a `run` or `exec` that saves a design into the workspace is written down
 as a step, too, and the panel then loads the design in the window.
 
 This process becomes the real solidcraft-cli, so input, output, signals and exit
@@ -16,10 +16,12 @@ import sys
 REAL = os.environ.get("SOLIDCRAFT_CLI_REAL", "/usr/bin/solidcraft-cli")
 WORKSPACE = os.path.normpath(os.environ.get("SOLIDCRAFT_WORKSPACE", "/config/workspace"))
 
+WITH_VALUE = ("--in", "--out", "--save", "--json-out", "--profile-out", "--plugin-limits")     # options with a value
+
 
 def saved_design(args):
-    """The file `run --save` writes, if it lies in the workspace."""
-    if args[:1] != ["run"]:
+    """The file `run --save` or `exec --save` writes, if it lies in the workspace."""
+    if args[:1] not in (["run"], ["exec"]):
         return None
     name = None
     for index, arg in enumerate(args):
@@ -31,6 +33,17 @@ def saved_design(args):
         return None
     path = os.path.abspath(name)
     return path if path.startswith(WORKSPACE + os.sep) else None
+
+
+def subject(args):
+    """What was run: the script of `run`, the command of `exec`."""
+    rest = iter(args[1:])
+    for arg in rest:
+        if arg in WITH_VALUE:
+            next(rest, None)
+        elif arg == "-" or not arg.startswith("-"):
+            return os.path.basename(arg)
+    return "-"
 
 
 def state_of(path):
@@ -59,10 +72,9 @@ def watch(program, design, before, args):
 
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import steps
-    script = next((arg for arg in args[1:] if arg == "-" or not arg.startswith("-")), "-")
     text = "saved %s" % design if written else "%s was not saved: the run failed or was stopped" % design
-    steps.record("solidcraft", "run",
-                 {"command": "run %s" % os.path.basename(script), "save": design,
+    steps.record("solidcraft", args[0],
+                 {"command": "%s %s" % (args[0], subject(args)), "save": design,
                   "terminal": " ".join(["solidcraft-cli"] + args)},
                  {"isError": not written, "content": [{"type": "text", "text": text}]},
                  None, None, os.getcwd(), design=design if written else None, outside=True)

@@ -15,6 +15,7 @@
       comment: 'Comment', commentHint: 'What should the AI change or keep?',
       accept: 'Accept', rework: 'Rework', send: 'Send to the AI', sendFeedback: 'Send feedback',
       waiting: (n) => `${n} feedback waiting. Tell the AI in the chat, e.g. "see my feedback".`,
+      design: 'Design', changed: 'changed', changedToo: 'Also changed:', bring: 'Show', bringHint: 'Bring this design to the front of the SolidCraft window, as it is on disk',
       earlier: 'Reviewed earlier', project: 'Project', reviewWanted: 'review wanted',
       open: (n) => `${n} open`,
       more: 'The AI asks for a review here too.', show: 'Show it',
@@ -32,6 +33,7 @@
       comment: 'Kommentar', commentHint: 'Was soll die KI ändern oder beibehalten?',
       accept: 'Annehmen', rework: 'Nachbessern', send: 'An die KI senden', sendFeedback: 'Rückmeldung senden',
       waiting: (n) => `${n} Rückmeldung wartet. Schreib es der KI im Chat, z. B. „sieh dir meine Rückmeldung an“.`,
+      design: 'Design', changed: 'geändert', changedToo: 'Auch geändert:', bring: 'Zeigen', bringHint: 'Dieses Design im SolidCraft-Fenster nach vorn holen, so wie es auf der Platte liegt',
       earlier: 'Früher bewertet', project: 'Projekt', reviewWanted: 'Bewertung erwartet',
       open: (n) => `${n} offen`,
       more: 'Die KI bittet hier außerdem um eine Bewertung.', show: 'Anzeigen',
@@ -41,7 +43,7 @@
     },
   };
 
-  let state = { key: '', project: '', projects: [], steps: [], request: null, more: 0, images: [], motions: [], follow: true, waiting: 0, lang: 'en' };
+  let state = { key: '', project: '', projects: [], design: null, designs: [], steps: [], request: null, more: 0, images: [], motions: [], follow: true, waiting: 0, lang: 'en' };
   // The forms live here, one for each review and project, so neither a refresh
   // of the list nor a look at another project loses what was typed.
   const forms = new Map();
@@ -85,6 +87,25 @@
       el('select', { id: 'project', onchange: (event) => vscode.postMessage({ type: 'project', name: event.target.value }) },
         state.projects.map((entry) => el('option', { value: entry.name, selected: entry.name === state.project },
           entry.label + (entry.requests ? ` ● ${t.reviewWanted}` : entry.open ? ` (${t.open(entry.open)})` : '')))));
+  }
+
+  // Closed, the list shows only the design in the window: so the others that were
+  // written since the user saw them are also named below it.
+  function designNode() {
+    if (!state.design) return null;
+    const { project } = state;
+    const choose = (file) => vscode.postMessage({ type: 'design', project, file });
+    const changed = state.designs.filter((entry) => entry.changed);
+    return [el('div', { class: 'project design' },
+      el('label', { for: 'design' }, t.design),
+      el('select', { id: 'design', title: state.design, disabled: state.designs.length < 2,
+        onchange: (event) => choose(event.target.value) },
+        state.designs.map((entry) => el('option', { value: entry.file, selected: entry.file === state.design },
+          entry.label + (entry.changed ? ` ● ${t.changed}` : '')))),
+      el('button', { id: 'show', title: t.bringHint, onclick: () => vscode.postMessage({ type: 'show', project }) }, t.bring)),
+    changed.length > 0 && el('div', { class: 'changed' }, t.changedToo,
+      changed.slice(0, 3).map((entry) => el('button', { title: entry.file, onclick: () => choose(entry.file) }, entry.label)),
+      changed.length > 3 && `+${changed.length - 3}`)];
   }
 
   function stepNode(step) {
@@ -160,6 +181,7 @@
         el('button', { onclick: () => vscode.postMessage({ type: 'desktop' }) }, t.desktop),
         el('button', { onclick: () => vscode.postMessage({ type: 'capture' }) }, t.capture)),
       projectNode(),
+      designNode(),
       el('label', { class: 'follow', title: t.followHint },
         el('input', { type: 'checkbox', id: 'follow', checked: state.follow,
           onchange: (event) => vscode.postMessage({ type: 'follow', on: event.target.checked }) }), t.follow),

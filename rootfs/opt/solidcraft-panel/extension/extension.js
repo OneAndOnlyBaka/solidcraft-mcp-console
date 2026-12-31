@@ -4,7 +4,7 @@
 //  - the steps the AI takes in the CAD servers, as they happen
 //  - review: rate the steps, mark places on pictures of the design, send it back
 //  - motions: play what moves, mark single frames, move it in the app itself
-//  - the app's window shows the design of the project chosen here, as last saved
+//  - the app's window shows the design chosen here, as it is on disk
 //
 // Several projects can be in work at once. Steps, requests and feedback carry
 // their project (folder relative to the workspace, "" for the workspace
@@ -18,6 +18,7 @@
 
 const vscode = require('vscode');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
@@ -33,8 +34,13 @@ const DRAFT = path.join(STATE_DIR, 'draft');
 const CAPTURES = path.join(STATE_DIR, 'captures');
 const MAX_STEPS = 300;      // kept for each project
 const MAX_IMAGES = 10;      // the AI's pictures and what the user adds
-// When the panel last loaded each design in the app: {file: seconds}.
+// The designs the panel loaded in the app, and which version of the file each time:
+// {file: {state, backup, revision, time}}, see markLoaded.
 const SHOWN = path.join(STATE_DIR, 'shown.json');
+// The version of each design the user saw last: {project: {file: version}}.
+const SEEN = path.join(STATE_DIR, 'seen.json');
+// The window of the console that leads the app: {pid}, see takeLead.
+const LEAD = path.join(STATE_DIR, 'lead.json');
 
 let context;
 let view;                 // the webview view, once resolved
@@ -53,6 +59,7 @@ let posted = '';          // the state the view has, to leave it alone if nothin
 const drafts = new Map(); // key -> pictures of the feedback being written
 const used = new Set();   // keys whose form has something typed or rated
 const preferred = new Set(); // requests the user opened although a draft is in work
+const passedOver = new Set(); // requests at which the user chose another design than the one asked about
 
 // Feedback in work is kept apart: one draft for each request, and one for each
 // project for what the user writes on their own.
@@ -215,42 +222,139 @@ function refresh() {
   const latest = last ? steps.slice(steps.findIndex((step) => step.id === last.id) + 1) : steps;
   const before = project;
   if (fresh.length) {
-    if (!busy) project = fresh[0].project;
+    // A project chosen by hand stays; the message then leads to the request.
+    if (!busy && (follow || project === null)) project = fresh[0].project;
     // Bring the panel up without taking the keyboard from what the user is typing.
     if (view) view.show(true);
     else vscode.commands.executeCommand('solidcraft.steps.focus').then(undefined, () => {});
-    for (const request of fresh) {
-      vscode.window.showInformationMessage(`${text('reviewWanted')} (${label(request.project)})`);
-    }
-  } else if (latest.length && !busy) {
+    for (const request of fresh) announce(request);
+  } else if (latest.length && !busy && (follow || project === null)) {
     // Steps that belong to no project (looking up a command) lead nowhere.
     const step = [...latest].reverse().find((entry) => entry.project);
-    if (step && (follow || project === null)) project = step.project;
+    if (step) project = step.project;
     else if (project === null) project = '';
   }
-  // The window follows the project shown, and what was written past the app.
-  if (started && (project !== before || latest.some((step) => step.design && step.ok && (step.project || '') === project))) {
-    showSoon();
-  }
+  // The window follows what the panel shows. A design that is only saved again is
+  // not brought to the front for that: see checkFiles.
+  const request = project === null ? null : shownRequest(project);
+  if (started && (project !== before || designOf(project) !== inFront || fresh.includes(request))) showSoon();
   post();
 }
 
-// The design to show for a project: the one worked on last, else the newest in
-// its folder. Scratch files of the scripts that build designs do not count.
-const scratch = (file) => /(^|[\\/])tmp(_[^\\/]*)?[\\/]/.test(path.relative(WORKSPACE, file));
+function announce(request) {
+  const shown = request.project === project && shownRequest(project) === request;
+  vscode.window.showInformationMessage(`${text('reviewWanted')} (${label(request.project)})`, ...(shown ? [] : [text('goThere')]))
+    .then((answer) => {
+      if (!answer || !requests.some((entry) => entry.id === request.id)) return;
+      preferred.add(request.id);
+      goTo(request.project);
+      vscode.commands.executeCommand('solidcraft.steps.focus').then(undefined, () => {});
+    });
+}
 
-function designOf(name) {
+// ---------------------------------------------------------------------------
+// The designs of the projects
+// ---------------------------------------------------------------------------
+// Scratch files of the scripts that build designs do not count, nor do copies
+// from before a change and previews.
+const scratch = (file) => /(^|[\\/])tmp(_[^\\/]*)?[\\/]/.test(path.relative(WORKSPACE, file));
+const copied = (file) => /_(before|vor)_|_(preview|vorschau)(?![a-z])/i.test(path.basename(file));
+const changedAt = (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
+
+// {project: its designs}, looked up again after a few seconds.
+let found = { time: 0, designs: new Map() };
+function allDesigns() {
+  if (Date.now() - found.time < 5000) return found.designs;
+  const designs = new Map();
+  const walk = (folder, depth) => {
+    let entries = [];
+    try { entries = fs.readdirSync(folder, { withFileTypes: true }); } catch { return; }
+    const files = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.sc') && !entry.name.startsWith('.'))
+      .map((entry) => path.join(folder, entry.name));
+    if (files.length) {
+      const owner = projectOf(files[0]);
+      designs.set(owner, [...(designs.get(owner) || []), ...files]);
+    }
+    if (depth === 0) return;
+    for (const entry of entries) {
+      if (entry.isDirectory() && !/^(\.|tmp$|tmp_|node_modules$|venv$|__pycache__$|reviews$)/.test(entry.name)) walk(path.join(folder, entry.name), depth - 1);
+    }
+  };
+  walk(WORKSPACE, 5);
+  found = { time: Date.now(), designs };
+  return designs;
+}
+
+// The main design a project names in its notes, "Main file: `Box.sc`".
+function mainDesign(name) {
   if (!name) return null;
-  for (let index = steps.length - 1; index >= 0; index--) {
-    const { design, project: owner, ok } = steps[index];
-    if (design && ok && owner === name && !scratch(design) && fs.existsSync(design)) return design;
-  }
   const folder = path.join(WORKSPACE, name);
-  let found = [];
-  try { found = fs.readdirSync(folder).filter((file) => file.endsWith('.sc') && !file.startsWith('.')); } catch { return null; }
-  const current = found.filter((file) => !/_(before|vor)_/.test(file));      // copies from before a change
-  const time = (file) => { try { return fs.statSync(file).mtimeMs; } catch { return 0; } };
-  return (current.length ? current : found).map((file) => path.join(folder, file)).sort((a, b) => time(b) - time(a))[0] || null;
+  for (const notes of ['AGENTS.md', 'CLAUDE.md']) {
+    let content = '';
+    try { content = fs.readFileSync(path.join(folder, notes), 'utf8'); } catch { continue; }
+    const named = /(?:Hauptdatei|Main file|Main design)[^`\n]*`([^`\n]+\.sc)`/i.exec(content);
+    if (!named) continue;
+    for (const base of [folder, WORKSPACE]) {
+      const file = path.resolve(base, named[1]);
+      if (file.startsWith(WORKSPACE + path.sep) && fs.existsSync(file)) return file;
+    }
+  }
+  return null;
+}
+
+// Without a choice of the user: the main design, else the newest in the project's
+// folder, else the newest below it.
+function usualDesign(name) {
+  const main = mainDesign(name);
+  if (main || !name) return main;
+  const all = allDesigns().get(name) || [];
+  const newest = (files) => [...files].sort((a, b) => changedAt(b) - changedAt(a))[0];
+  const top = all.filter((file) => path.dirname(file) === path.join(WORKSPACE, name));
+  return newest(top.filter((file) => !copied(file))) || newest(all.filter((file) => !copied(file))) || newest(top) || null;
+}
+
+// The design to show for a project: the one a review is asked for (the usual one, if the
+// request names none), the one the user chose, else the usual one. Not the one saved last: that may be a side part.
+function designOf(name) {
+  if (name === null) return null;
+  const request = shownRequest(name);
+  if (request && !passedOver.has(request.id)) {
+    const asked = request.design && fs.existsSync(request.design) ? request.design : usualDesign(name);
+    if (asked) return asked;
+  }
+  const chosen = context.globalState.get('designs', {})[name];
+  return chosen && fs.existsSync(chosen) ? chosen : usualDesign(name);
+}
+
+function chooseDesign(name, file) {
+  const request = shownRequest(name);
+  if (request) passedOver.add(request.id);
+  const chosen = { ...context.globalState.get('designs', {}) };
+  if (file === mainDesign(name)) delete chosen[name];
+  else chosen[name] = file;
+  context.globalState.update('designs', chosen);
+}
+
+// The designs to choose from, the usual one first.
+function choicesOf(name, shown) {
+  const usual = usualDesign(name);
+  const all = new Set((allDesigns().get(name) || []).filter((file) => !copied(file)).sort((a, b) => a.localeCompare(b)));
+  return [...new Set([usual, ...all, shown])].filter(Boolean)
+    .map((file) => ({ file, label: path.relative(path.join(WORKSPACE, name), file) }));
+}
+
+// Which designs of a project were written since the user last saw them? The one shown
+// counts as seen. The first look at a project is where it starts from.
+function changedDesigns(name, files, shown) {
+  const all = readJson(SEEN) || {};
+  const seen = {};
+  for (const file of files) {
+    const version = all[name] ? all[name][file] : versionOf(file);
+    if (version) seen[file] = version;
+  }
+  if (shown && leads()) seen[shown] = versionOf(shown);
+  if (JSON.stringify(seen) !== JSON.stringify(all[name])) writeJsonAtomic(SEEN, { ...all, [name]: seen });
+  return new Set(files.filter((file) => file !== shown && seen[file] !== versionOf(file)));
 }
 
 function label(name) {
@@ -290,7 +394,8 @@ function post() {
   const latest = new Map();
   for (const step of steps) latest.set(step.project || '', step.time);
   const all = new Set([...requests.map((request) => request.project), ...waiting.keys(),
-    ...[...latest.keys()].filter((name) => stepsOf(name, data).length)]);
+    ...[...latest.keys()].filter((name) => stepsOf(name, data).length),
+    ...[...allDesigns()].filter(([, files]) => files.some((file) => !copied(file))).map(([name]) => name)]);
   for (const key of new Set([...drafts.keys(), ...used])) {
     if (key.startsWith('project:') && inWork(key)) all.add(key.slice(8));
   }
@@ -301,6 +406,9 @@ function post() {
   const name = project || '';
   const request = shownRequest(name);
   const key = shownKey(name);
+  const design = designOf(name);
+  const designs = choicesOf(name, design);
+  const changed = changedDesigns(name, designs.map((entry) => entry.file), design);
 
   view.badge = requests.length ? { value: requests.length, tooltip: text('reviewWanted') } : undefined;
   const state = {
@@ -313,6 +421,8 @@ function post() {
       name: entry, label: label(entry), requests: requestsOf(entry).length,
       open: stepsOf(entry, data).filter((step) => step.open).length,
     })),
+    design,
+    designs: designs.map((entry) => ({ ...entry, changed: changed.has(entry.file) })),
     steps: stepsOf(name, data),
     request: request ? { id: request.id, summary: request.summary } : null,
     motions: ((request && request.motions) || []).map((motion, index) => ({
@@ -359,6 +469,7 @@ const TEXT = {
     unsaved: (name) => `${name} was changed in the workspace, but the SolidCraft window has unsaved changes to it. Load the file and lose them?`,
     unsavedMove: (name) => `${name} has unsaved changes in SolidCraft. Save or discard them there first, then the mechanism can be moved from here.`,
     reload: 'Load the file',
+    goThere: 'Show',
     frame: (title, n, all) => `${title}, frame ${n} of ${all}`,
     desktop: 'SolidCraft',
     workspace: 'Workspace',
@@ -377,6 +488,7 @@ const TEXT = {
     unsaved: (name) => `${name} wurde im Workspace geändert, im SolidCraft-Fenster gibt es aber ungespeicherte Änderungen daran. Datei laden und diese verwerfen?`,
     unsavedMove: (name) => `${name} hat in SolidCraft ungespeicherte Änderungen. Speichere oder verwirf sie dort, dann lässt sich der Mechanismus von hier aus bewegen.`,
     reload: 'Datei laden',
+    goThere: 'Anzeigen',
     frame: (title, n, all) => `${title}, Bild ${n} von ${all}`,
     desktop: 'SolidCraft',
     workspace: 'Workspace',
@@ -422,25 +534,27 @@ class StepsView {
     view.webview.options = { enableScripts: true, localResourceRoots: resourceRoots() };
     view.webview.html = page(view.webview, 'steps');
     view.webview.onDidReceiveMessage((message) => {
+      takeLead();
       if (message.type === 'ready') { used.clear(); posted = ''; post(); }   // a new page: its forms are empty
-      else if (message.type === 'desktop') { openDesktop(); showDesign(designOf(project), { quiet: true }); }
+      else if (message.type === 'desktop') { openDesktop(); showChosen({ quiet: true }); }
       else if (message.type === 'capture') captureView();
       else if (message.type === 'annotate') openAnnotator(message.key, message.index);
       else if (message.type === 'remove') { draftOf(message.key).images.splice(message.index, 1); post(); }
       else if (message.type === 'project') {
         // Chosen by hand: stay there, and show its design in the app.
-        project = message.name;
         setFollow(false);
-        post();
-        const design = designOf(project);
-        if (design) showDesign(design);
-        else if (project) vscode.window.setStatusBarMessage(text('noDesign'), 5000);
+        goTo(message.name);
       }
+      else if (message.type === 'design') {
+        chooseDesign(message.project, message.file);
+        goTo(message.project);
+      }
+      else if (message.type === 'show') { openDesktop(); goTo(message.project); }
       else if (message.type === 'follow') {
         setFollow(message.on);
         const step = follow && !inWork(shownKey(project || '')) && [...steps].reverse().find((entry) => entry.project);
-        if (step && step.project !== project) { project = step.project; showSoon(); }
-        post();
+        if (step && step.project !== project) goTo(step.project);
+        else post();
       }
       else if (message.type === 'motion') openPlayer(message.key, message.index);
       else if (message.type === 'used') { if (message.used) used.add(message.key); else used.delete(message.key); }
@@ -456,9 +570,22 @@ class StepsView {
   }
 }
 
+// Whether to go along with the AI, and if not, the project to stay at.
 function setFollow(on) {
   follow = on;
   context.globalState.update('follow', on);
+}
+
+// Show a project the user asked for, here and in the app's window.
+function goTo(name) {
+  project = name;
+  context.globalState.update('project', name);
+  post();
+  if (designOf(name)) showChosen();
+  else {
+    inFront = null;
+    if (name) vscode.window.setStatusBarMessage(text('noDesign'), 5000);
+  }
 }
 
 async function openDesktop() {
@@ -619,78 +746,212 @@ function withApp(work, folders) {
 // ---------------------------------------------------------------------------
 // The design in the app's window
 // ---------------------------------------------------------------------------
-function loadedNow(file, time) {
-  writeJsonAtomic(SHOWN, { ...(readJson(SHOWN) || {}), [file]: time });
+// The app does not notice when a file is written past it (solidcraft-cli, cp, mv,
+// git), and opening it again only shows its tab. So the panel remembers which
+// version of each file it loaded, and compares.
+const SETTLED = 1500;               // ms without a change, before a file is loaded
+const lastSame = new Map();         // file -> when it was last seen as loaded (ms)
+const askedAbout = new Map();       // file -> the version the user was asked about
+
+function versionOf(file) {
+  try {
+    const { ino, size, mtimeMs } = fs.statSync(file);
+    return `${ino}:${size}:${mtimeMs}`;
+  } catch { return null; }
 }
 
-// Was the file written past the app (solidcraft-cli in the terminal) after it was
-// loaded there? The app does not notice, and opening it again only shows its tab.
+function isSettled(file) {
+  try {
+    const { mtimeMs, ctimeMs } = fs.statSync(file);
+    return Date.now() - Math.max(mtimeMs, ctimeMs) > SETTLED;
+  } catch { return false; }
+}
+
+const loadedAs = (file) => {
+  const entry = (readJson(SHOWN) || {})[file];
+  return entry && entry.state ? entry : null;       // up to 0.4.0 only a time
+};
+
+function setLoaded(file, entry) {
+  const all = readJson(SHOWN) || {};
+  if (entry) all[file] = entry; else delete all[file];
+  writeJsonAtomic(SHOWN, all);
+}
+
+// state, backup: read before the file was loaded, so that a change meanwhile shows.
+const onDisk = (file) => ({ state: versionOf(file), backup: versionOf(file + '.bak'), time: Date.now() / 1000 });
+async function markLoaded(app, file, disk) {
+  const { revision } = await app.command('document.revision', {}, file);
+  setLoaded(file, { ...disk, revision });
+  lastSame.set(file, Date.now());
+}
+
 function isOutdated(file) {
-  const loaded = (readJson(SHOWN) || {})[file] || 0;
-  return steps.some((step) => step.outside && step.ok && step.design === file && step.time > loaded);
+  const loaded = loadedAs(file);
+  return !loaded || loaded.state !== versionOf(file);
 }
 
-// Bring a design to the front of the app's window, as it is on disk. Changes made
-// in the window and not saved are only given up if the user says so (discard).
-//   ifEmpty  only if the window shows no design; else just bring that one up to date
+// Was it the app that wrote the file (saved in the window, or by the AI through the
+// app)? Then the window is up to date, and loading would only lose the undo list.
+// The app cannot be asked, but: the design was edited there, the app keeps the
+// version before as .bak (cp and mv do not), and a run of solidcraft-cli, which
+// does so too, is among the steps. Only for a change seen as it happened.
+async function savedByApp(app, file) {
+  const loaded = loadedAs(file);
+  if (!loaded || Date.now() - (lastSame.get(file) || 0) > 10000) return false;
+  if (loaded.backup === versionOf(file + '.bak')) return false;
+  refresh();
+  if (steps.some((step) => step.outside && step.design === file && step.time > loaded.time)) return false;
+  const { revision } = await app.command('document.revision', {}, file);
+  return revision !== loaded.revision;
+}
+
+// Load the design in front again if its file is another one now. Changes made in the
+// window and not saved are only given up if the user says so (discard).
+// Resolves to whether they stand in the way.
+async function bringUpToDate(app, open, discard = false) {
+  const file = open.path;
+  if (!discard) {
+    if (!isOutdated(file)) return false;
+    const disk = onDisk(file);
+    if (!disk.state) return false;                     // the file is gone
+    if (await savedByApp(app, file)) { await markLoaded(app, file, disk); return false; }
+    if (open.dirty) {
+      if (loadedAs(file)) return true;
+      await markLoaded(app, file, disk);               // opened by somebody else: watched from here on
+      return false;
+    }
+  }
+  const disk = onDisk(file);
+  await app.command('file.revert_saved', {}, file);
+  await markLoaded(app, file, disk);
+  return false;
+}
+
+function askToLoad(file, again) {
+  const version = versionOf(file);
+  if (!again && askedAbout.get(file) === version) return;
+  askedAbout.set(file, version);
+  vscode.window.showWarningMessage(text('unsaved')(path.basename(file)), text('reload')).then((answer) => {
+    if (answer) showDesign(file, { discard: true });
+  });
+}
+
+// The console can be open in several browser windows, and the extension of a closed
+// one runs on for hours. There is one app: only the window used last moves it by
+// itself. A button works in every window, and makes it the one used last.
+function takeLead() {
+  if ((readJson(LEAD) || {}).pid !== process.pid) writeJsonAtomic(LEAD, { pid: process.pid });
+}
+
+function leads() {
+  const { pid } = readJson(LEAD) || {};
+  if (pid === process.pid) return true;
+  try { process.kill(pid, 0); return false; } catch { takeLead(); return true; }     // the other one has ended
+}
+
+// Bring a design to the front of the app's window, as it is on disk.
+//   atStart  not if the window shows something that is not saved
 //   quiet    no message if the app is closed
-// Resolves to whether the design is shown.
-let asking = false;
-async function showDesign(file, { quiet = false, ifEmpty = false, discard = false } = {}) {
+// Resolves to whether the app could be reached.
+async function showDesign(file, { quiet = false, atStart = false, discard = false } = {}) {
   if (live) await stopLive();
-  let unsaved = null;
+  let unsaved = false;
   try {
     await withApp(async (app) => {
       const list = await app.command('document.list');
       const active = list.documents.find((entry) => entry.active);
-      let wanted = file;
-      if (ifEmpty && active && !list.start_page && (active.path || active.dirty)) wanted = active.path;
-      if (!wanted) return;
-      const open = list.documents.find((entry) => entry.path === wanted);
-      const time = Date.now() / 1000;
+      if (!file || (atStart && active && active.dirty && !list.start_page)) return;
+      const open = list.documents.find((entry) => entry.path === file);
       if (!open) {
-        await app.command('doc.open', { path: wanted, new_tab: true });
-        loadedNow(wanted, time);
+        const disk = onDisk(file);
+        await app.command('doc.open', { path: file, new_tab: true });
+        await markLoaded(app, file, disk);
         return;
       }
       if (!open.active || list.start_page) await app.command('document.activate', { document_id: open.document_id });
-      if (discard || isOutdated(wanted)) {
-        if (open.dirty && !discard) { unsaved = wanted; return; }
-        await app.command('file.revert_saved', {}, wanted);
-        loadedNow(wanted, time);
-      }
+      unsaved = await bringUpToDate(app, open, discard);
     });
   } catch (error) {
     if (!quiet) vscode.window.showWarningMessage(error instanceof AppClosed ? error.message : text('showFailed') + error.message);
     else if (!(error instanceof AppClosed)) console.warn(`SolidCraft panel: could not show ${file}: ${error.message}`);
     return false;
   }
-  if (unsaved && !asking) {
-    asking = true;
-    vscode.window.showWarningMessage(text('unsaved')(path.basename(unsaved)), text('reload')).then((answer) => {
-      asking = false;
-      if (answer) showDesign(unsaved, { discard: true });
-    });
-  }
+  if (unsaved) askToLoad(file, !quiet);
   return true;
 }
 
-// After the steps have settled: a script may save several times in a row.
+// Bring what the panel shows to the front of the window.
 let started = false;
+let inFront = null;         // the design last brought there
 let showing;
-function showSoon() {
+function showChosen(options) {
   clearTimeout(showing);
-  showing = setTimeout(() => {
-    const design = designOf(project);
-    if (design) showDesign(design, { quiet: true });
-  }, 1000);
+  inFront = designOf(project);
+  return showDesign(inFront, options);
+}
+
+// After the files have settled: a script may save several times in a row.
+function showSoon(tries = 3) {
+  clearTimeout(showing);
+  inFront = designOf(project);
+  showing = setTimeout(async () => {
+    if (leads() && designOf(project) && !await showChosen({ quiet: true }) && tries > 1) showSoon(tries - 1);
+  }, SETTLED);
 }
 
 // At the start of the console the window has an empty design. The app may still
 // be starting, too.
 async function showAtStart(tries = 12) {
-  if (await showDesign(designOf(project), { quiet: true, ifEmpty: true }) || tries <= 1) return;
+  if (!leads()) return;
+  if (await showChosen({ quiet: true, atStart: true }) || tries <= 1) return;
   setTimeout(() => showAtStart(tries - 1), 5000);
+}
+
+// The app was closed or crashed, and somebody started it again: its window is empty.
+// It writes this file at every start.
+const APP_START = path.join(os.homedir(), '.local/share/solidcraft/control/current.port');
+let appStart = null;
+function checkApp() {
+  const now = versionOf(APP_START);
+  if (!now || now === appStart) return;
+  appStart = now;
+  showAtStart();
+}
+
+// Every few seconds: were designs written that are open in the app? The one in front
+// is loaded again. The app can only do that with the one in front, so the others
+// follow when they get there, through the panel or with a click on their tab.
+let checking = false;
+async function checkFiles() {
+  if (checking || live || !started || !leads()) return;
+  const files = [];
+  for (const [file, entry] of Object.entries(readJson(SHOWN) || {})) {
+    if (!fs.existsSync(file)) setLoaded(file, null);
+    else if (entry.state === versionOf(file)) lastSame.set(file, Date.now());
+    else if (isSettled(file)) files.push(file);
+  }
+  if (!files.length) return;
+  checking = true;
+  try {
+    let unsaved = null;
+    await withApp(async (app) => {
+      const list = await app.command('document.list');
+      for (const file of files) {
+        const open = list.documents.find((entry) => entry.path === file);
+        if (!open) setLoaded(file, null);              // its tab was closed
+        else if (open.active && !list.start_page) unsaved = await bringUpToDate(app, open) ? file : unsaved;
+        else {
+          const disk = onDisk(file);
+          if (await savedByApp(app, file)) await markLoaded(app, file, disk);
+        }
+      }
+    });
+    if (unsaved) askToLoad(unsaved, false);
+  } catch (error) {
+    if (!(error instanceof AppClosed)) console.warn(`SolidCraft panel: could not load a changed design: ${error.message}`);
+  }
+  checking = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -804,7 +1065,11 @@ async function stopLive() {
     if (was.busy) await was.busy;
     const list = await was.session.command('document.list');
     const open = list.documents.find((entry) => entry.path === was.design);
-    if (open && !open.dirty) await was.session.command('file.revert_saved', {}, was.design);
+    if (open && !open.dirty) {
+      const disk = onDisk(was.design);
+      await was.session.command('file.revert_saved', {}, was.design);
+      await markLoaded(was.session, was.design, disk);
+    }
   } catch { /* the app was closed */ }
   was.session.end(new Error('done'));
 }
@@ -841,6 +1106,7 @@ async function captureView() {
   // The picture belongs to the project of the design it shows, whichever
   // project the panel was at.
   project = (design && projectOf(design)) || project || '';
+  inFront = designOf(project);           // leave the window at what was captured
   const key = shownKey(project);
   const images = draftOf(key).images;
   if (images.length >= MAX_IMAGES) {
@@ -971,6 +1237,8 @@ async function prepareOllamaChat() {
 function activate(extensionContext) {
   context = extensionContext;
   follow = context.globalState.get('follow', true);
+  const last = context.globalState.get('project');
+  if (!follow && last && fs.existsSync(path.join(WORKSPACE, last))) project = last;
   try {
     for (const folder of [REQUESTS, OUTBOX]) fs.mkdirSync(folder, { recursive: true });
     removeOldDrafts();
@@ -1008,10 +1276,13 @@ function activate(extensionContext) {
     const others = [REQUESTS, OUTBOX].map((folder) => fs.watch(folder, soon));
     context.subscriptions.push({ dispose: () => { watcher.close(); others.forEach((other) => other.close()); } });
   } catch { /* the poll below still works */ }
-  const poll = setInterval(refresh, 3000);
+  const poll = setInterval(() => { refresh(); checkApp(); checkFiles(); }, 3000);
   context.subscriptions.push({ dispose: () => clearInterval(poll) });
+  takeLead();
+  context.subscriptions.push(vscode.window.onDidChangeWindowState((state) => { if (state.focused) takeLead(); }));
   refresh();
   started = true;
+  appStart = versionOf(APP_START);
   showAtStart();
 
   prepareOllamaChat();

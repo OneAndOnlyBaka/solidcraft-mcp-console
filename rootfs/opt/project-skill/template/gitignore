@@ -1,3 +1,28 @@
+# >>> working states (skill "new-project") >>>
+# Reviews, pictures, measuring sheets and results of checks are made again when
+# needed. What the user needs for good goes to manual/ (anleitung/). Scripts in
+# these folders and measured values stay under Git. First in this file, so that
+# every rule below wins.
+/preview/**
+/vorschau*/**
+/measurements/**
+/messblaetter/**
+/checks/**
+/pruefung/**
+/druckpaket/pruefung/**
+/analysis/**
+/analyse/**
+/fem_check/**
+!*/
+!*.py
+!*.sh
+!/measurements/**/*.txt
+!/measurements/**/*.csv
+!/messblaetter/**/*.txt
+!/messblaetter/**/*.csv
+/reviews/
+# <<< working states <<<
+
 # SolidCraft: lock files, automatic backups, and manual copies of a design
 # (a tag marks such a state instead, see the skill "new-project")
 .~*.lock

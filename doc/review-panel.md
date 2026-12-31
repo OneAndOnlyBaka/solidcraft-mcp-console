@@ -29,7 +29,7 @@ Click the speech bubble with the cube in the activity bar on the left.
 ![Web console with the SolidCraft panel on the left and the SolidCraft desktop on the right](images/panel-overview.png)
 
 The SolidCraft desktop opens as a tab when the console starts. If you closed it, *Open SolidCraft*
-brings it back. Its window shows the design of the project chosen in the panel, as last saved. Claude Code has its own symbol in the activity bar, the spark; the chat for Copilot
+brings it back. Its window shows the design chosen in the panel, as last saved. Claude Code has its own symbol in the activity bar, the spark; the chat for Copilot
 and Ollama opens with Ctrl+Alt+I. To see the chat and
 the model side by side, drag one of the tabs to the edge of the window.
 
@@ -39,8 +39,10 @@ Every command the AI runs in SolidCraft, every slicer run and every stress check
 **Steps**, newest first. A green dot means it worked, a red one that it failed. Slicer runs and
 stress checks also show their key figures.
 
-This includes designs the AI builds with a script in the terminal (`solidcraft-cli run ... --save`). The
-SolidCraft window then loads the new file by itself. If you have unsaved changes to that design in the window,
+This includes designs the AI builds with a script in the terminal (`solidcraft-cli run ... --save`).
+
+When the file of a design changes, the SolidCraft window loads it by itself within a few seconds, whoever wrote
+it. The view then goes back to the default. If you have unsaved changes to that design in the window,
 they are kept, and the panel asks before it loads the file.
 
 Click the name of a step to see what was sent and what came back:
@@ -241,8 +243,18 @@ Steps, pictures, comments and reviews are those of the project chosen there.
 
 <img src="images/projects.png" alt="Project list showing wall-hook with the note: review wanted" width="420">
 
-Choosing a project also opens its design in the SolidCraft window. With **Follow the work** switched on, the
-panel and the window go to the project the AI is working on; choosing a project by hand switches it off.
+Choosing a project also opens its design in the SolidCraft window, in its newest version. **Design** below
+it says which one: the main file named in the project's `AGENTS.md`, else the newest in its folder.
+Choose another design there to look at a single part or a gauge; the panel remembers it for the project.
+If the AI saves another design of the project meanwhile, e.g. the jig instead of the product, the window stays
+where it is and the panel names it under *Also changed*; click it to see it. During a review the window shows the
+design the review is about.
+
+**Show** brings the design back to the front whenever the window shows something else.
+
+With **Follow the work** switched on, the panel and the window go to the project the AI is working on. Choosing
+a project by hand switches it off. A review for another project then only shows a message; its button
+*Show* takes you there.
 
 A project that waits for you is marked "review wanted". You can answer open reviews in any order,
 and what you have typed is kept when you switch.
@@ -255,8 +267,9 @@ All chats share one SolidCraft app. Do not let two of them work on the same proj
 ## Where reviews are kept
 
 Each review is saved in the `reviews/` folder of its project: a Markdown file with the verdict, your
-comments and marks, and the pictures next to it. They are ordinary files, so you can commit them
-with the design.
+comments and marks, and the pictures next to it. The folder is not kept under Git, just like preview
+pictures, measuring sheets and check results: these are working states. The AI writes what you decided into the
+project's `AGENTS.md`, which is. How to take such files out of an older project is in the skill `new-project`.
 
 ## Settings
 
@@ -273,7 +286,7 @@ In the web console's settings, search for "SolidCraft":
 |---|---|
 | No steps appear while the AI works | Start a new chat; one that ran before a container update does not report its steps. In the VS Code chat, restart the servers with *MCP: List Servers* from the command palette |
 | "Could not capture the view" | SolidCraft is closed or has no design open. Start it from the desktop's right-click menu and open the design |
-| The SolidCraft window shows an empty or another design | Choose the project in the panel. "SolidCraft is not running": start it from the desktop's right-click menu |
+| The SolidCraft window shows an empty or another design | Press *Show* next to **Design** in the panel. "SolidCraft is not running": start it from the desktop's right-click menu |
 | The panel is missing | The web console is in restricted mode (note at the top): choose *Manage*, then *Trust* |
 | The SolidCraft tab stays black | Close the tab and press *Open SolidCraft* |
 | "Feedback waiting" does not go away | Write "see my feedback" in the chat. If it stays, the chat belongs to another project: write in one started in this project or in the workspace folder |

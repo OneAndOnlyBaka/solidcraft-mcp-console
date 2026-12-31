@@ -10,7 +10,9 @@ files exchanged with the SolidCraft panel (the code-server extension) live.
                    (same id) or feedback given without one
   delivered/       outbox files the AI has received
   sessions/<id>    the project an AI's session worked on last, written by tap.py
-  shown.json       when the panel last loaded each design in the app (panel only)
+  shown.json       which version of each design the panel loaded in the app (panel only)
+  seen.json        which version of each design the user saw last (panel only)
+  lead.json        the browser window whose panel leads the app (panel only)
   reviewed.json    up to when the steps of each project are reviewed (panel only)
 
 Steps, requests and outbox items carry their project: its folder relative to

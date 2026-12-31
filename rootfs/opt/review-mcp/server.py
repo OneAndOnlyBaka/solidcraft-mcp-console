@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
 
 SERVER_NAME = "review"
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.4.0"
 GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "GUIDE.md")
 GUIDE_URI = "guide://usage"
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -125,6 +125,15 @@ def frames_of(path, fps, folder):
     return frames
 
 
+def checked_design(design):
+    if design is None or design == "":
+        return None
+    if not isinstance(design, str) or not os.path.isabs(design) or not os.path.isfile(design) \
+            or not design.lower().endswith(".sc") or common.project_of(design) is None:
+        raise ToolError(f"design is the absolute path of a saved .sc in the workspace: {design}")
+    return os.path.normpath(design)
+
+
 def checked_motion(motion, folder):
     if not isinstance(motion, dict) or not isinstance(motion.get("path"), str):
         raise ToolError("each motion is {path, title, design, study, collisions}")
@@ -138,11 +147,7 @@ def checked_motion(motion, folder):
     fps = motion.get("fps")
     if fps is not None and (isinstance(fps, bool) or not isinstance(fps, (int, float)) or not 0 < fps <= 100):
         raise ToolError("fps is a number up to 100")
-    design = motion.get("design")
-    if design is not None:
-        if not isinstance(design, str) or not os.path.isfile(design) or common.project_of(design) is None:
-            raise ToolError(f"design is the path of a saved design in the workspace: {design}")
-        design = os.path.normpath(design)
+    design = checked_design(motion.get("design"))
     study = motion.get("study")
     if study is not None and (isinstance(study, bool) or not isinstance(study, (str, int))):
         raise ToolError("study is the name of the motion study in the design")
@@ -286,9 +291,10 @@ def request_review(args, given_up, still_waiting):
         shown.append({"path": checked_image(image.get("path")),
                       "title": str(image.get("title") or os.path.basename(image["path"]))})
 
+    design = checked_design(args.get("design"))
     project = project_named(args.get("project"))
     if project is None:
-        project = project_here() or project_of_images(shown)
+        project = project_here() or (design and common.project_of(design)) or project_of_images(shown)
 
     motions = args.get("motions") or []
     if not isinstance(motions, list) or len(motions) > MAX_MOTIONS:
@@ -313,7 +319,7 @@ def request_review(args, given_up, still_waiting):
     answer = os.path.join(common.OUTBOX, f"{request_id}.json")
     deadline = time.time() + timeout_seconds()
     request = {"id": request_id, "time": time.time(), "summary": summary.strip(), "project": project,
-               "images": shown, "motions": moving, "pid": os.getpid(), "until": deadline}
+               "design": design, "images": shown, "motions": moving, "pid": os.getpid(), "until": deadline}
     common.write_json(path, request)
 
     told = time.time()
@@ -424,6 +430,10 @@ TOOLS = [
                                                     "title": {"type": "string",
                                                               "description": "The view, e.g. \"front, lid open\""}},
                                      "required": ["path"]}},
+                "design": {"type": "string",
+                           "description": "The saved .sc the review is about, absolute: it is opened in the user's "
+                                          "SolidCraft window. Give it if it is not the project's main file, e.g. a "
+                                          "gauge or a single part. Default: the main file"},
                 "motions": {"type": "array", "maxItems": MAX_MOTIONS,
                             "description": "Motions of a mechanism to play and rate, one entry per motion",
                             "items": {"type": "object",
