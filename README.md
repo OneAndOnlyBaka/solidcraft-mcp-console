@@ -6,7 +6,7 @@ SolidCraft, its MCP server and a web console with your AI assistant in a single 
 a part in plain language and watch the AI build it live in the CAD app, all in one browser tab. Use
 Claude Code, GitHub Copilot or a model of your own from Ollama. A panel lists every step the AI
 takes, and when it is done you review the result: rate the steps, circle
-what is wrong on a picture of the part, and send it back. Optionally
+what is wrong on a picture of the part, play its motions like a video, and send it back. Optionally
 the Creality Print and Bambu Studio slicers are built in too, so the AI can check that the part
 prints on your printer, and a stress check that tells whether it holds a load.
 
@@ -35,6 +35,19 @@ Here you draw on it:
 - **Works with the AI you use.** Claude Code, GitHub Copilot or an Ollama model on your own machine.
 - **Nothing gets lost.** Every review is saved with its pictures in the project's folder, and what you decided
   goes into the project's notes.
+
+### It moves? Watch it move.
+
+A still picture does not tell whether a lid opens far enough or a slider jams. So for hinges, slides and gears the
+AI adds the motion to its review, and you play it like a video:
+
+[![The motion player: the lid of a box opens until it touches the wall behind it. The bar under the time line turns red where the parts collide](doc/images/motion-review.gif)](doc/review-panel.md#check-what-moves)
+
+- **Play, slow down, go frame by frame.** From 0.25× to 2×, or drag the time line.
+- **See where it collides.** The time line is red where parts touch, with their names and the volume they share.
+- **Stop and circle it.** Mark the very frame that is wrong; the AI is told which position of the mechanism it is.
+- **Move it yourself.** Drag the time line, and the mechanism follows in the SolidCraft window.
+- **Rate every motion** with 👍 or 👎 and a reason.
 
 It is part of the image, there is nothing extra to install. **[See how it works, with screenshots](doc/review-panel.md)**
 

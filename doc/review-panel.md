@@ -99,6 +99,8 @@ the new ones only.
 For hinges, slides, gears and the like the AI can add **motions** to its request. They are listed above the
 pictures. *Play* opens the player in a tab.
 
+![The motion player: the lid of a box touches the wall behind it, and the bar under the time line is red there](images/motion-review.png)
+
 | Control | Use |
 |---|---|
 | *Play*, *Pause*, space | Run the motion. *Loop* repeats it |
@@ -175,9 +177,9 @@ the answer to that review, shortened:
    "picture": 1,
    "title": "Cable comb",
    "marks": [
-    { "type": "circle", "color": "green", "x": 0.575, "y": 0.7, "width": 0.09, "height": 0.11 },
-    { "type": "circle", "color": "red", "x": 0.625, "y": 0.565, "width": 0.08, "height": 0.23 },
-    { "type": "label", "color": "red", "x": 0.7, "y": 0.42, "n": 1, "text": "1 mm wider" }
+    { "type": "circle", "color": "green", "x": 0.617, "y": 0.682, "width": 0.085, "height": 0.115 },
+    { "type": "circle", "color": "red", "x": 0.65, "y": 0.545, "width": 0.08, "height": 0.19 },
+    { "type": "label", "color": "red", "x": 0.76, "y": 0.4, "n": 1, "text": "1 mm wider" }
    ]
   }
  ],
@@ -241,7 +243,7 @@ real, but the AI's sentences were scripted. Yours will be worded differently.
 As soon as there is more than one project, a **Project** list appears at the top of the panel.
 Steps, pictures, comments and reviews are those of the project chosen there.
 
-<img src="images/projects.png" alt="Project list showing wall-hook with the note: review wanted" width="420">
+<img src="images/projects.png" alt="Project list showing wall-hook with the note: review wanted, below it the design WallHook.sc and the note that hardware/DrillJig.sc changed too" width="420">
 
 Choosing a project also opens its design in the SolidCraft window, in its newest version. **Design** below
 it says which one: the main file named in the project's `AGENTS.md`, else the newest in its folder.
